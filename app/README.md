@@ -34,6 +34,12 @@ many voices, is unknown until someone measures it: see [Is it fast enough?](#is-
 The line at the bottom shows the last message, the main engine thread's load in percent of real time, and how many
 times the sound was late.
 
+## MIDI
+
+Plug in a USB MIDI keyboard or interface, before or after starting the app: it plays at once. Set the keyboard to **MIDI
+channel 1**, which the synth's main part listens to. A keyboard and an audio interface together need a USB hub. Pitch bend,
+modulation, aftertouch, program changes and MIDI clock go to the synth too.
+
 ## The menu
 
 - **Import samples**: WAV and AIFF files from any folder: one, the marked ones or all.

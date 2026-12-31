@@ -1062,7 +1062,7 @@ int main(void)
     UaConfig ac = {.app = "VX", .process = process, .log = perf_log, .settings = "audio.txt", .opened = audio_opened,
                    .rate = RATE};
     ua_start(&ac);
-    midi_start(NULL, NULL);
+    midi_start(getenv("VX_MIDI"), NULL); /* VX_MIDI: another device to read (tests: a FIFO) */
     ua_wifi(0);
 
     test_open(getenv("VX_TEST"));
