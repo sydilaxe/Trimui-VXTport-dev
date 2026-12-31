@@ -1007,6 +1007,8 @@ struct SynthSync {
     last_state: Option<SynthState>,
     generation: u64,
     was_hd: bool,
+    /// `Video::changes` when the framebuffer was drawn.
+    drawn: Option<u64>,
 }
 
 impl SynthSync {
@@ -1016,11 +1018,13 @@ impl SynthSync {
         if let Ok(mut buf) = shared.framebuffer.lock() {
             buf.resize(fb.pixels(), 0);
             m.board.video.render(&mut buf, fb.width, fb.height, fb.base, fb.stride);
+            shared.framebuffer_generation.fetch_add(1, Ordering::Release);
         }
         let mut sync = Self {
             last_state: None,
             generation: 0,
             was_hd: shared.hd_enabled.load(Ordering::Relaxed),
+            drawn: None,
         };
         sync.publish_synth(m, shared);
         sync
@@ -2888,14 +2892,23 @@ fn publish_display(
     }
     *last = Some(now);
     let hd_on = shared.hd_enabled.load(Ordering::Relaxed);
-    let has_synth = synth_sync.publish_synth(m, shared);
+    let has_synth = if shared.synth_display.load(Ordering::Relaxed) {
+        synth_sync.publish_synth(m, shared)
+    } else {
+        synth_sync.last_state.is_some()
+    };
     // Only rasterize the 320×240 VRAM LCD when in LCD skin OR when no native synth state is active
     // (e.g., VC-1 D-50 or VC-2 Vocal Designer mode). In Native HD V-Synth mode, zero VRAM cost!
+    // Nor while nothing in it changed.
+    let changes = m.board.video.changes;
     if (!hd_on || !has_synth)
+        && synth_sync.drawn != Some(changes)
         && let Ok(mut buf) = shared.framebuffer.lock()
     {
+        synth_sync.drawn = Some(changes);
         buf.resize(fb.pixels(), 0);
         m.board.video.render(&mut buf, fb.width, fb.height, fb.base, fb.stride);
+        shared.framebuffer_generation.fetch_add(1, Ordering::Release);
     }
 }
 

@@ -285,7 +285,7 @@ const EMPTY: u32 = u32::MAX;
 /// Chain attempts into a block before it is turned into a region (0 turns regions off, the default:
 /// Default chain-attempt threshold before a hot block is promoted to a multi-unit region.
 /// Set `SH4_JIT_REGION_HOT` to override (`0` disables region formation).
-const REGION_HOT: u64 = 2048;
+const REGION_HOT: u64 = 256;
 
 struct Entry {
     pc: u32,
@@ -376,6 +376,8 @@ pub struct Jit {
     /// Loop heads observed changing state repeatedly (active compute loops), suppressed from
     /// `loop_stops` so native loops run uninterrupted without exiting to the dispatcher.
     suppressed_stops: Set<u32>,
+    /// The loop heads whose stop bits are set, by bit (see [`Jit::drop_stop`]).
+    heads: Map<usize, Vec<u32>>,
     /// Loop heads proven idle at least once; always kept in `stops` while `loop_stops` is on.
     proven_idle_stops: Set<u32>,
     /// Fixed host hook PCs that always break blocks/regions and return to the host dispatcher.
@@ -511,7 +513,7 @@ impl Jit {
             direct: vec![Direct { pc: 0, key: Key(0), id: EMPTY }; DIRECT_SLOTS],
             links: vec![Link::default(); DIRECT_SLOTS],
             link_hits: vec![0; DIRECT_SLOTS],
-            jumps: vec![runtime::NO_JUMP; DIRECT_SLOTS],
+            jumps: vec![runtime::NO_JUMP; runtime::JUMP_SLOTS],
             ram: None,
             by_page: Map::default(),
             live: 0,
@@ -523,6 +525,7 @@ impl Jit {
             base_stops: vec![0; runtime::STOP_BYTES].into_boxed_slice(),
             loop_stops: false,
             suppressed_stops: Set::default(),
+            heads: Map::default(),
             proven_idle_stops: Set::default(),
             extra_stops: Vec::new(),
             temp_stops: [None, None],
@@ -623,7 +626,12 @@ impl Jit {
         };
         let settled = self.region_hot == 0 || entry.region || entry.no_region;
         if settled && link.func != 0 && link.func == entry.func && self.stops[bit >> 3] >> (bit & 7) & 1 == 0 {
-            self.jumps[runtime::jump_slot(link.pc)] = link;
+            // A link that another one threw out would not come back while compiled code finds its block, so it
+            // goes to its second slot instead.
+            let (first, second) = (runtime::jump_slot(link.pc), runtime::jump_slot_2(link.pc));
+            let free = |at: usize| self.jumps[at].func == 0 || self.jumps[at].pc == link.pc;
+            let at = if free(first) || !free(second) { first } else { second };
+            self.jumps[at] = link;
         }
     }
 
@@ -631,6 +639,37 @@ impl Jit {
     fn stop_at(&mut self, pc: u32) {
         set_stop(&mut self.stops, pc);
         self.jumps[runtime::jump_slot(pc)] = runtime::NO_JUMP;
+        self.jumps[runtime::jump_slot_2(pc)] = runtime::NO_JUMP;
+    }
+
+    /// Clear the stop bit of the loop head `pc`, unless something else needs it. The stops could be built anew
+    /// instead, but that looks at every block, and many heads go one after the other when new sounds start to play.
+    fn drop_stop(&mut self, pc: u32) {
+        let bit = stop_bit(pc);
+        if let Some(heads) = self.heads.get_mut(&bit) {
+            heads.retain(|h| *h != pc);
+            if !heads.is_empty() {
+                return;
+            }
+            self.heads.remove(&bit);
+        }
+        if self
+            .proven_idle_stops
+            .iter()
+            .chain(&self.extra_stops)
+            .any(|p| stop_bit(*p) == bit)
+        {
+            return;
+        }
+        self.base_stops[bit >> 3] &= !(1 << (bit & 7));
+        if !self
+            .temp_stops
+            .iter()
+            .flatten()
+            .any(|p| stop_bit(*p) == bit)
+        {
+            self.stops[bit >> 3] &= !(1 << (bit & 7));
+        }
     }
 
     /// Suppress `pc` from automatic `loop_stops` (used when the host observes `pc` changing state
@@ -641,7 +680,7 @@ impl Jit {
             return;
         }
         if self.suppressed_stops.insert(pc) {
-            self.rebuild_stops();
+            self.drop_stop(pc);
         }
     }
 
@@ -664,11 +703,13 @@ impl Jit {
 
     fn rebuild_stops(&mut self) {
         self.base_stops.fill(0);
+        self.heads.clear();
         if self.loop_stops {
             for entry in self.entries.iter().flatten() {
                 for pc in codegen::loop_heads(&entry.steps) {
                     if !self.suppressed_stops.contains(&pc) {
                         set_stop(&mut self.base_stops, pc);
+                        note_head(&mut self.heads, pc);
                     }
                 }
             }
@@ -1356,7 +1397,12 @@ impl Jit {
         if self.loop_stops {
             stops.extend(self.proven_idle_stops.iter().copied());
         }
-        Region::form_with_stops(bus, pc, key, &stops, &|at| *at != (pc, key) && self.regions.contains_key(at))
+        let mut region =
+            Region::form_with_stops(bus, pc, key, &stops, &|at| *at != (pc, key) && self.regions.contains_key(at))?;
+        if self.extra_stops.contains(&pc) {
+            region.leave_at_entry();
+        }
+        Some(region)
     }
 
     /// Form the region whose entry is `(pc, key)`. `None` when it cannot be formed or compiled.
@@ -1424,6 +1470,7 @@ impl Jit {
             for pc in codegen::loop_heads(&steps) {
                 if !self.suppressed_stops.contains(&pc) {
                     set_stop(&mut self.base_stops, pc);
+                    note_head(&mut self.heads, pc);
                     self.stop_at(pc);
                 }
             }
@@ -1586,9 +1633,10 @@ impl Jit {
 
     /// Drop the jump to `func` at `pc`, whose entry goes.
     fn disarm(&mut self, pc: u32, func: usize) {
-        let jump = &mut self.jumps[runtime::jump_slot(pc)];
-        if jump.func == func {
-            *jump = runtime::NO_JUMP;
+        for at in [runtime::jump_slot(pc), runtime::jump_slot_2(pc)] {
+            if self.jumps[at].func == func {
+                self.jumps[at] = runtime::NO_JUMP;
+            }
         }
     }
 
@@ -1796,12 +1844,24 @@ fn direct_slot(pc: u32, key: Key) -> usize {
 
 /// Byte offset of `pc` in the stop bitmap.
 fn stop_byte(pc: u32) -> usize {
-    let bit = (pc >> 1) as usize & (runtime::STOP_BITS - 1);
-    bit >> 3
+    stop_bit(pc) >> 3
 }
 
 /// Mark `pc` in the loop-stop bitmap (see [`runtime::BlockCtx::stops`]).
 fn set_stop(stops: &mut [u8], pc: u32) {
-    let bit = (pc >> 1) as usize & (runtime::STOP_BITS - 1);
+    let bit = stop_bit(pc);
     stops[bit >> 3] |= 1 << (bit & 7);
+}
+
+/// The stop bit of `pc`.
+fn stop_bit(pc: u32) -> usize {
+    (pc >> 1) as usize & (runtime::STOP_BITS - 1)
+}
+
+/// Note that the loop head `pc` needs its stop bit.
+fn note_head(heads: &mut Map<usize, Vec<u32>>, pc: u32) {
+    let heads = heads.entry(stop_bit(pc)).or_default();
+    if !heads.contains(&pc) {
+        heads.push(pc);
+    }
 }

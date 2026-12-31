@@ -279,6 +279,16 @@ pub const fn jump_slot(pc: u32) -> usize {
     ((pc ^ (pc >> 8)) >> 1) as usize & (DIRECT_SLOTS - 1)
 }
 
+/// The other slot of `pc` in the jump table, in its second half, for a link whose first slot another link holds.
+/// The shared search looks there first. Like [`jump_slot`] it depends only on the bits that select the stop bit.
+#[must_use]
+pub const fn jump_slot_2(pc: u32) -> usize {
+    DIRECT_SLOTS + (((pc ^ (pc >> 6)) >> 1) as usize & (DIRECT_SLOTS - 1))
+}
+
+/// Entries of the jump table.
+pub const JUMP_SLOTS: usize = 2 * DIRECT_SLOTS;
+
 /// The state shared between a run's compiled blocks and the host. Field offsets are used by the
 /// code generator; keep this `repr(C)`.
 #[repr(C)]

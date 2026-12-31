@@ -180,17 +180,41 @@ fn stops(total: u64) -> impl Iterator<Item = u64> {
 /// stop up to `total`, calling `host` on both at each stop (host-side inputs), and compare the
 /// whole state and the counters at every stop. The lazy run must lag at least once, and `expect`
 /// checks at the end of each run that the program did what it is for.
+///
+/// How often a loop head is looked at depends on when its block became a region, which is not at the same step in the
+/// two, and each look interprets a step: so the counters of the idle search and of the steps by kind are compared with
+/// regions that form late, and all else also with regions that form as soon as they do in use.
 fn same_as_eager(setup: impl Fn() -> Machine, total: u64, host: impl Fn(&mut Machine, usize), expect: impl Fn(&Machine)) {
-    for exec in [Exec::Interpreter, Exec::JitExact, Exec::JitBlock] {
+    const LATE: u64 = 2048;
+    let late = [Exec::Interpreter, Exec::JitExact, Exec::JitBlock].map(|exec| (exec, Some(LATE)));
+    for (exec, hot) in late.into_iter().chain([(Exec::JitExact, None), (Exec::JitBlock, None)]) {
         for idle in [false, true] {
             let mut lazy = prepare(setup(), exec, idle, false);
             let mut eager = prepare(setup(), exec, idle, true);
+            for m in [&mut lazy, &mut eager] {
+                if let (Some(jit), Some(hot)) = (m.jit.as_deref_mut(), hot) {
+                    jit.set_region_hot(hot);
+                }
+            }
             let mut lagged = 0;
             for (i, stop) in stops(total).enumerate() {
                 lagged += run_to(&mut lazy, stop);
                 assert_eq!(run_to(&mut eager, stop), 0, "the eager machine lagged");
-                let at = format!("{exec:?}, idle skip {idle}, stop {stop}");
+                let at = format!("{exec:?}, idle skip {idle}, regions at {hot:?}, stop {stop}");
                 assert_same(&lazy, &eager, &at);
+                if hot.is_some() {
+                    assert_eq!(
+                        lazy.idle.stats, eager.idle.stats,
+                        "{at}: idle skipping differs"
+                    );
+                    let jit =
+                        |m: &Machine| m.jit_stats().map(|s| (s.block_steps, s.fallback_steps));
+                    assert_eq!(
+                        jit(&lazy),
+                        jit(&eager),
+                        "{at}: compiled and interpreted steps differ"
+                    );
+                }
                 host(&mut lazy, i);
                 host(&mut eager, i);
             }
@@ -201,7 +225,7 @@ fn same_as_eager(setup: impl Fn() -> Machine, total: u64, host: impl Fn(&mut Mac
     }
 }
 
-/// The whole machine state and every counter are the same. The RAM banks are compared directly
+/// The whole machine state and every counter but those that [`same_as_eager`] compares itself are the same. The RAM banks are compared directly
 /// (encoding them at every stop would dominate the run), everything else through its encoding.
 fn assert_same(a: &Machine, b: &Machine, at: &str) {
     for ((name, x), (_, y)) in small_parts(a).into_iter().zip(small_parts(b)) {
@@ -209,11 +233,8 @@ fn assert_same(a: &Machine, b: &Machine, at: &str) {
     }
     assert!(a.board.sdram == b.board.sdram && a.board.xt_ram == b.board.xt_ram, "{at}: RAM differs");
     assert_eq!((a.steps, a.cycles, a.cpu.retired, a.skipped_cycles), (b.steps, b.cycles, b.cpu.retired, b.skipped_cycles), "{at}");
-    assert_eq!(a.idle.stats, b.idle.stats, "{at}: idle skipping differs");
     assert_eq!(a.board.dsp.frames(), b.board.dsp.frames(), "{at}: DSP frames");
     assert_eq!(a.board.dsp.capture(), b.board.dsp.capture(), "{at}: audio");
-    let jit = |m: &Machine| m.jit_stats().map(|s| (s.block_steps, s.fallback_steps));
-    assert_eq!(jit(a), jit(b), "{at}: compiled and interpreted steps differ");
 }
 
 /// The encoded state outside the RAM banks.

@@ -51,8 +51,9 @@ void vxt_audio(Vxt *v, const float *in, float *out, int frames);
 /* audio thread: a MIDI message for `frame` of the next vxt_audio */
 void vxt_midi(Vxt *v, const uint8_t *bytes, int n, int frame);
 
-/* the synth's screen, 0x00RRGGBB; 0 if there is none yet */
-int vxt_lcd(const Vxt *v, uint32_t out[VXT_LCD_W * VXT_LCD_H]);
+/* the synth's screen, 0x00RRGGBB; 0, and out stays as it is, if there is none or it is the last call's. always: that
+ * one too */
+int vxt_lcd(const Vxt *v, uint32_t out[VXT_LCD_W * VXT_LCD_H], int always);
 void vxt_switch(const Vxt *v, int sw, int down);
 void vxt_dial(const Vxt *v, int steps);
 void vxt_knob(const Vxt *v, int knob, int value); /* 0 to 7, one less than its number on the screen; 0 to 127 */

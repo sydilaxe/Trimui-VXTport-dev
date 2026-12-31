@@ -30,6 +30,16 @@ pub struct Video {
     pal_phase: u8,
     /// Number of byte writes received since reset.
     pub writes: u64,
+    /// Another number whenever the picture may be another one: writes that change nothing do not count. No two
+    /// machines have the same, so it also tells a machine from the one before it. Transient.
+    #[serde(skip, default = "first_change")]
+    pub changes: u64,
+}
+
+/// Where a new controller starts to count its changes.
+fn first_change() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    NEXT.fetch_add(1 << 40, std::sync::atomic::Ordering::Relaxed)
 }
 
 impl Default for Video {
@@ -49,6 +59,7 @@ impl Video {
             pal_index: 0,
             pal_phase: 0,
             writes: 0,
+            changes: first_change(),
         }
     }
 
@@ -74,8 +85,10 @@ impl Video {
         self.writes += 1;
         let off = off as usize;
         if off < VRAM_LEN {
+            self.changes += u64::from(self.vram[off] != v);
             self.vram[off] = v;
         } else if off < WINDOW_LEN {
+            self.changes += 1;
             let k = (off - REG_BASE) as u8;
             self.regs[usize::from(k)] = v;
             match k {
@@ -221,6 +234,12 @@ mod tests {
         assert_eq!(v.read16(0x10), 0xBEEF);
         assert_eq!(v.read8(0x10), 0xEF);
         assert_eq!(v.writes, 6, "one count per byte written");
+        let changes = v.changes;
+        let same = v.read8(0);
+        v.write8(0, same);
+        assert_eq!(v.changes, changes, "nothing changed");
+        v.write8(0, !same);
+        assert_ne!(v.changes, changes, "a pixel changed");
     }
 
     #[test]

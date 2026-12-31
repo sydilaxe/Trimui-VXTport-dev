@@ -278,6 +278,12 @@ impl Region {
         Some(region)
     }
 
+    /// Let no unit of the region lead to its first one: the way back there leaves the region, so that the host sees
+    /// it each time.
+    pub(crate) fn leave_at_entry(&mut self) {
+        self.index.retain(|_, u| *u != 0);
+    }
+
     /// The unit entered at `pc` under `key`, if the region has one.
     #[must_use]
     pub fn target(&self, pc: u32, key: Key) -> Option<usize> {

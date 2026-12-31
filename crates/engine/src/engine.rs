@@ -810,6 +810,26 @@ impl EngineHandle {
         self.shared.framebuffer_enabled.store(on, Ordering::Relaxed);
     }
 
+    /// Read the patch out of the synth's memory all the time for [`Self::synth_state`] (on, the default), or not.
+    pub fn set_synth_display(&self, on: bool) {
+        self.shared.synth_display.store(on, Ordering::Relaxed);
+    }
+
+    /// Copy the latest published framebuffer into `out`, as much as fits, if it is another one than number `seen`.
+    /// Returns its number. Without a new one, or while publishing is off, `out` stays as it is.
+    pub fn copy_framebuffer(&self, seen: Option<u64>, out: &mut [u32]) -> Option<u64> {
+        let shared = &self.shared;
+        let new = || Some(shared.framebuffer_generation.load(Ordering::Acquire)).filter(|n| seen != Some(*n));
+        if !shared.framebuffer_enabled.load(Ordering::Relaxed) {
+            return None;
+        }
+        new()?;
+        let pixels = shared.framebuffer.lock().ok()?;
+        let n = pixels.len().min(out.len());
+        out[..n].copy_from_slice(&pixels[..n]);
+        new()
+    }
+
     /// Turn live 4× HD vector rendering on or off (only active while framebuffer publishing is on).
     pub fn set_hd_enabled(&self, on: bool) {
         self.shared.hd_enabled.store(on, Ordering::Relaxed);

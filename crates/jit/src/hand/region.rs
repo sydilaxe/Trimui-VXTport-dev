@@ -74,7 +74,7 @@ use crate::footprint::{Footprint, inline_op, of_inline};
 use crate::inline::{AddrForm, AddrTrack, Mode, Plan, ValidatedBase, access_form, branch_target, scan_base_uses};
 use crate::regcache::Reg;
 use crate::region::{Region, Unit};
-use crate::runtime::{Link, STOP_BITS, jump_slot};
+use crate::runtime::{Link, STOP_BITS, jump_slot, jump_slot_2};
 use crate::{DIRECT_SLOTS, Key};
 
 /// Alignment of a fragment in the arena.
@@ -1172,6 +1172,26 @@ impl Gen<'_> {
 pub(crate) fn search(e: &mut HostEmitter, key: Key, hot: Option<u64>, margin: u32, counts: bool) {
     let k = u32::from(key.bits());
     let no_chain = e.label();
+    // The second slot of the jump table, which needs no further test: most of what is hot and comes here is there.
+    let slow = e.label();
+    const { assert!(jump_slot_2(0x2468_ACE2) == DIRECT_SLOTS + ((0x2468_ACE2 ^ 0x91_A2B3) & (2 * DIRECT_SLOTS - 2)) / 2) };
+    e.load_cpu(V::S(0), PC);
+    e.alu(Alu::Shr, V::S(1), V::S(0), V::Imm(6));
+    e.alu(Alu::Xor, V::S(1), V::S(1), V::S(0));
+    e.alu(Alu::And, V::S(1), V::S(1), V::Imm(2 * DIRECT_SLOTS as u32 - 2));
+    e.alu(Alu::Add, V::S(1), V::S(1), V::Imm(2 * DIRECT_SLOTS as u32));
+    e.load_ctx64(V::S(2), CTX_JUMPS);
+    e.add_index64(V::S(1), V64::S(2), V::S(1), 3);
+    e.load_mem(4, V::S(2), V::S(1), offset_of!(Link, pc) as i32);
+    e.branch(Cond::Ne, V::S(2), V::S(0), slow);
+    e.branch_word(1, V::S(1), offset_of!(Link, key_steps) as i32, k, false, slow);
+    e.branch_limit(Cond::Uge, V64::Cycles, margin, CTX_CYCLE_LIMIT, no_chain);
+    if counts {
+        count_chain(e);
+    }
+    e.load_mem(8, V::S(0), V::S(1), offset_of!(Link, func) as i32);
+    e.jump_to(V::S(0));
+    e.bind(slow);
     // The stop bit.
     e.load_cpu(V::S(0), PC);
     e.alu(Alu::Shr, V::S(0), V::S(0), V::Imm(1));
@@ -1273,7 +1293,9 @@ fn looks(unit: &Unit) -> Vec<Look> {
 /// constant included), or a BT or BF that does not end the unit.
 fn head_reads_last_pc(region: &Region, u: usize) -> bool {
     let unit = &region.units[u];
-    let (Some(&step), Some(&key)) = (unit.steps.first(), unit.keys.first()) else { return true };
+    let (Some(&step), Some(&key)) = (unit.steps.first(), unit.keys.first()) else {
+        return true;
+    };
     let op = decode(step.raw);
     if unit.steps.len() > 1 && matches!(op, Op::Bt | Op::Bf) {
         return false;

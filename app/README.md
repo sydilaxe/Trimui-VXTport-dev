@@ -73,6 +73,8 @@ Since 1.1.0 the busiest parts of the voices, VariPhrase among them, no longer ru
 processor, but do the same in the Brick's own. They were checked number for number against the OS's code, and step in
 only for the OS that they were written for (XT 2.02). `speed.txt` has both: *nothing beside it* as the app runs, and
 *all voices emulated* as before.
+Since 1.1.1 that holds for all three of VariPhrase's players, backwards and standing still too. The COSM filters and
+most of the other oscillators are still emulated. `log.txt` has a line `SYNTH` every five seconds: the engine's own load and drops.
 
 ## Build
 

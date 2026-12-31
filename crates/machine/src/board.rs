@@ -1119,7 +1119,7 @@ impl Board {
 
     /// Borrow a contiguous slice of `len` bytes from physical RAM starting at `addr`, or `None`
     /// if the range does not lie entirely inside one RAM bank.
-    #[inline]
+    #[inline(always)]
     #[must_use]
     pub fn ram_slice(&self, addr: u32, len: usize) -> Option<&[u8]> {
         if let Some(i) = Self::sdram_index(addr) {
@@ -1173,7 +1173,7 @@ impl Board {
         Some(out)
     }
 
-    #[inline]
+    #[inline(always)]
     fn sdram_index(addr: u32) -> Option<usize> {
         addr.checked_sub(SDRAM_BASE).map(|o| o as usize).filter(|&o| o < SDRAM_SIZE)
     }

@@ -382,15 +382,18 @@ static void screen_wake(void)
 }
 
 /* full: the 640 x 480 picture on the whole screen; else the LCD with the picture's status line below it */
+static int lcd_fresh, strip_fresh; /* there is something new in lcd, and in the status line */
 static void present(int full)
 {
     static int frames, fails, was_full = -1, owed;
-    static uint32_t ui_shown[SCREEN_W * SCREEN_H], lcd_shown[VXT_LCD_W * VXT_LCD_H];
+    static uint32_t ui_shown[SCREEN_W * SCREEN_H];
     static Uint32 shown_at;
     const int top = full ? 0 : STRIP_Y * SCREEN_W, rest = SCREEN_W * SCREEN_H - top;
     int all = screen_reset || full != was_full || frames < 200 || SDL_GetTicks() - shown_at > 1000;
-    int ui_new = all || memcmp(ui + top, ui_shown + top, (size_t)rest * 4) != 0;
-    int lcd_new = all || (!full && memcmp(lcd, lcd_shown, sizeof lcd) != 0);
+    /* In play nothing is compared: the pictures are twice as large as the cache that the synth needs. */
+    int ui_new = all || (full ? memcmp(ui, ui_shown, sizeof ui) != 0 : strip_fresh);
+    int lcd_new = all || (!full && lcd_fresh);
+    lcd_fresh = strip_fresh = 0;
     frames++;
     /* The same picture: the processor is the synth's. But a new one is handed over some times more, for a screen that
      * shows what it was given only when the next one comes. */
@@ -399,14 +402,14 @@ static void present(int full)
         owed = 0;
         return;
     }
-    memcpy(ui_shown + top, ui + top, (size_t)rest * 4);
-    memcpy(lcd_shown, lcd, sizeof lcd);
     was_full = full;
     if (ui_new || lcd_new)
         shown_at = SDL_GetTicks();
-    for (int i = top; i < SCREEN_W * SCREEN_H; i++) /* opaque: MustardOS shows the alpha channel */
+    if (ui_new && full)
+        memcpy(ui_shown, ui, sizeof ui);
+    for (int i = top; ui_new && i < SCREEN_W * SCREEN_H; i++) /* opaque: MustardOS shows the alpha channel */
         ui[i] |= 0xFF000000u;
-    for (int i = 0; i < VXT_LCD_W * VXT_LCD_H; i++)
+    for (int i = 0; lcd_new && i < VXT_LCD_W * VXT_LCD_H; i++)
         lcd[i] |= 0xFF000000u;
     if (screen_reset)
         make_screen(screen_reset == 2), screen_reset = 0;
@@ -1259,13 +1262,19 @@ static void sticks(void)
         py = y, ui_midi(0xB0, vxt_controller_cc(3), y);
 }
 
-static void draw_pen(void)
+static int pen_seen(void)
 {
     static Uint32 moved;
     if (sx[1] != 0.f || sy[1] != 0.f || pen_down)
         moved = SDL_GetTicks() + 2500;
-    if (set.pen != STICK_PEN || SDL_GetTicks() > moved)
+    return set.pen == STICK_PEN && SDL_GetTicks() <= moved;
+}
+
+static void draw_pen(void)
+{
+    if (!pen_seen())
         return;
+    lcd_fresh = 1;
     for (int d = -5; d <= 5; d++) {
         int x = (int)pen_x, y = (int)pen_y;
         uint32_t c = pen_down ? C_WARN : 0xffffff;
@@ -1278,10 +1287,30 @@ static void draw_pen(void)
     }
 }
 
+/* The synth's own load and drops, every 5 s: the log's other lines only know the audio interface. */
+static void synth_log(void)
+{
+    static Uint32 said;
+    static unsigned sum, count, peak, drops;
+    VxtStats s;
+    if (!vxt || state != VXT_READY) {
+        sum = count = peak = drops = 0, said = SDL_GetTicks();
+        return;
+    }
+    vxt_stats(vxt, &s);
+    sum += (unsigned)s.load, count++, peak = SDL_max(peak, (unsigned)s.load);
+    if (SDL_GetTicks() - said < 5000) return;
+    if (s.dropouts < drops) drops = 0;
+    perf_log("SYNTH", "load avg %u%% peak %u%% | drops %u (+%u) | %d frames ready", sum / count, peak, s.dropouts, s.dropouts - drops, s.fill);
+    sum = count = peak = 0, drops = s.dropouts, said = SDL_GetTicks();
+}
+
+static int strip_drawn; /* what is in ui is the status line's last picture */
 static void draw_strip(void)
 {
-    char r[96] = "";
-    gfx_fill(0, STRIP_Y, SCREEN_W, SCREEN_H - STRIP_Y, C_BG);
+    static char shown[96 + sizeof toast];
+    char r[96] = "", now[sizeof shown];
+    int saying = SDL_GetTicks() < toast_until, hot = 0;
     if (vxt && state == VXT_READY) {
         VxtStats s;
         UaStatus u;
@@ -1289,9 +1318,16 @@ static void draw_strip(void)
         ua_status(&u);
         snprintf(r, sizeof r, "%s%s  %d%%  drops %u", keys_on() ? "KEYS  " : "", u.out_name[0] ? "" : "NO OUTPUT", s.load,
                  s.dropouts);
-        gfx_text(SCREEN_W - 12 - gfx_text_w(r, FONT_SMALL), STRIP_Y + 7, r, s.load > 85 ? C_WARN : C_DIM, FONT_SMALL);
+        hot = s.load > 85;
     }
-    if (SDL_GetTicks() < toast_until)
+    snprintf(now, sizeof now, "%s\n%d%s", r, saying ? 1 + toast_bad : 0, saying ? toast : "");
+    if (strip_drawn && !strcmp(now, shown))
+        return;
+    strcpy(shown, now);
+    strip_drawn = strip_fresh = 1;
+    gfx_fill(0, STRIP_Y, SCREEN_W, SCREEN_H - STRIP_Y, C_BG);
+    gfx_text(SCREEN_W - 12 - gfx_text_w(r, FONT_SMALL), STRIP_Y + 7, r, hot ? C_WARN : C_DIM, FONT_SMALL);
+    if (saying)
         text_fit(12, STRIP_Y + 7, SCREEN_W - 36 - gfx_text_w(r, FONT_SMALL), toast, toast_bad ? C_WARN : C_FG, 0);
     else
         gfx_text(12, STRIP_Y + 7, "MENU: samples, cards, quit", C_DIM, FONT_SMALL);
@@ -1516,7 +1552,9 @@ int main(void)
     while (!quit) {
         Uint32 t0 = SDL_GetTicks(), pressed_at = 0;
         SDL_Event e;
+        int acted = 0;
         while (SDL_PollEvent(&e)) {
+            acted = 1;
             if (e.type == SDL_QUIT)
                 quit = 1;
             else if (e.type == SDL_RENDER_TARGETS_RESET)
@@ -1554,10 +1592,28 @@ int main(void)
                 say(0, "%s", ua_note_text(bit, nb, sizeof nb));
             }
 
-        if (vxt && state == VXT_READY)
-            vxt_lcd(vxt, lcd);
+        if (vxt && state == VXT_READY) { /* under the pen the whole picture is needed, and once more when it goes */
+            static int pen_was;
+            int pen = pen_seen();
+            lcd_fresh |= vxt_lcd(vxt, lcd, pen || pen_was);
+            pen_was = pen;
+        }
         int over = page != PAGE_SYNTH || uap_is_open() || np_is_open(), waiting = !vxt || state != VXT_READY;
-        if (atomic_load(&speed_on)) {
+        /* A page on which nothing happens is drawn four times a second: drawing one costs the synth its cache. */
+        static Uint32 busy, drawn;
+        static int last_look = -1;
+        int look = page | uap_is_open() << 4 | np_is_open() << 5 | waiting << 6 | (atomic_load(&speed_on) != 0) << 7;
+        if (acted || n || held[BI_UP] || held[BI_DOWN] || look != last_look)
+            busy = SDL_GetTicks() + 400;
+        last_look = look;
+        int still = (over || waiting) && SDL_GetTicks() > busy && SDL_GetTicks() - drawn < (uap_is_open() ? 100 : 250);
+        if (!still)
+            drawn = SDL_GetTicks();
+        if (over || waiting || atomic_load(&speed_on))
+            strip_drawn = 0;
+        if (still) {
+            /* as it was */
+        } else if (atomic_load(&speed_on)) {
             char l[64];
             const char *const now[] = {"Speed test", "", l, NULL};
             snprintf(l, sizeof l, "%d%%", atomic_load(&speed_percent));
@@ -1574,15 +1630,16 @@ int main(void)
         else
             draw_pen(), draw_strip();
         UapDraw d = pop_draw();
-        if (np_is_open())
+        if (np_is_open() && !still)
             np_draw(&d, 0, 0, SCREEN_W, SCREEN_H);
-        if (uap_is_open())
+        if (uap_is_open() && !still)
             uap_draw(&d, 0, 0, SCREEN_W, SCREEN_H);
-        if (over && SDL_GetTicks() < toast_until) {
+        if (over && !still && SDL_GetTicks() < toast_until) {
             gfx_fill(0, STRIP_Y, SCREEN_W, SCREEN_H - STRIP_Y, C_BG);
             text_fit(12, STRIP_Y + 7, SCREEN_W - 24, toast, toast_bad ? C_WARN : C_FG, 0);
         }
-        present(over || waiting);
+        if (!still)
+            present(over || waiting);
         test_tick(over || waiting);
         static Uint32 slowest, slow_said;
         if (pressed_at)
@@ -1591,6 +1648,7 @@ int main(void)
             perf_log("APP", "from a button to the picture: at most %u ms", slowest);
             slowest = 0, slow_said = SDL_GetTicks();
         }
+        synth_log();
         perf_frame((uint64_t)(SDL_GetTicks() - t0) * 1000);
         perf_tick();
         Uint32 spent = SDL_GetTicks() - t0, frame = 33; /* the engine draws its screen 30 times a second */

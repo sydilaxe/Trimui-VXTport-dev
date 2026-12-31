@@ -569,6 +569,16 @@ impl Ram for VoiceBus {
         Some(out)
     }
     #[inline]
+    fn load_some(&mut self, at: u32, bytes: &mut [u8]) -> Option<()> {
+        let at = phys(at);
+        let (base, view) = self
+            .ram
+            .iter()
+            .find(|(base, view)| inside(at, bytes.len(), *base, view.len()))?;
+        view.read((at - base) as usize, bytes);
+        Some(())
+    }
+    #[inline]
     fn store<const N: usize>(&mut self, at: u32, bytes: &[u8; N]) {
         self.copy_in(phys(at), bytes);
     }

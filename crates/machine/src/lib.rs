@@ -131,6 +131,9 @@ pub struct Machine {
     /// Parts of the voices' renderer that the host does itself (see [`Machine::set_native_voices`]). Transient.
     #[serde(skip)]
     native: Option<native::Known>,
+    /// The last unit was one of those: no idle loop goes on where it ends. Transient.
+    #[serde(skip)]
+    after_native: bool,
     /// Inside [`Machine::run_cycles`], the only place where the helpers work. Transient.
     #[serde(skip)]
     par_active: bool,
@@ -228,6 +231,7 @@ impl Machine {
             voice_mod: None,
             par_voices: None,
             native: None,
+            after_native: false,
             par_active: false,
             #[cfg(feature = "profiling")]
             dispatch: DispatchStats::default(),
@@ -1171,6 +1175,7 @@ impl Machine {
             }
             if let Some(took) = native.run(&mut self.cpu, &mut self.board) {
                 self.pass(at, took, took);
+                self.after_native = true;
                 return took;
             }
         }
@@ -1188,7 +1193,9 @@ impl Machine {
             // No block is longer, and a run with no more steps than that ends after one.
             let unit = if self.idle_search.active() { sh4_jit::MAX_BLOCK_STEPS as u64 } else { IDLE_UNIT };
             max_steps = max_steps.min(unit);
-            if let Some(steps) = self.try_idle_unit() {
+            if !std::mem::take(&mut self.after_native)
+                && let Some(steps) = self.try_idle_unit()
+            {
                 return steps;
             }
         }

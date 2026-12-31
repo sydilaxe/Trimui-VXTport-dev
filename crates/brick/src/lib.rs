@@ -3,13 +3,15 @@
 //! The app's main thread owns the [`EngineHandle`]; the audio thread owns the [`AudioPort`]. Nothing here is
 //! shared between them but atomics.
 
+#[cfg(any(test, all(target_arch = "aarch64", target_os = "linux")))]
+mod mem;
 mod speed;
 
 use std::cell::UnsafeCell;
 use std::ffi::{CStr, c_char, c_int};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use vxt_engine::controllers::{Controller, cc};
@@ -58,6 +60,8 @@ pub struct Vxt {
     load: Mutex<(u64, u64, c_int)>,
     /// The folder the next exported project goes to.
     export_to: Mutex<Option<PathBuf>>,
+    /// Number of the picture that [`vxt_lcd`] gave last.
+    shown: AtomicU64,
 }
 
 /// # Safety
@@ -166,7 +170,9 @@ pub unsafe extern "C" fn vxt_start(c: *const VxtConfig) -> *mut Vxt {
     let Ok(mut engine) = Engine::start(config) else { return std::ptr::null_mut() };
     let Some(port) = engine.take_audio() else { return std::ptr::null_mut() };
     engine.set_framebuffer_enabled(true);
-    let v = Vxt { engine, port: UnsafeCell::new(port), fill: AtomicUsize::new(fill), load: Mutex::new((0, 0, 0)), export_to: Mutex::default() };
+    engine.set_synth_display(false);
+    let (load, export_to, shown) = (Mutex::new((0, 0, 0)), Mutex::default(), AtomicU64::new(u64::MAX));
+    let v = Vxt { engine, port: UnsafeCell::new(port), fill: AtomicUsize::new(fill), load, export_to, shown };
     Box::into_raw(Box::new(v))
 }
 
@@ -291,12 +297,14 @@ pub unsafe extern "C" fn vxt_midi(v: *mut Vxt, bytes: *const u8, n: c_int, frame
 /// # Safety
 /// `v` came from [`vxt_start`], `out` has room for the screen.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn vxt_lcd(v: *const Vxt, out: *mut u32) -> c_int {
+pub unsafe extern "C" fn vxt_lcd(v: *const Vxt, out: *mut u32, always: c_int) -> c_int {
     // SAFETY: the caller's promise.
-    let Some(pixels) = (unsafe { &*v }).engine.framebuffer() else { return 0 };
-    let n = pixels.len().min(320 * 240);
-    // SAFETY: `n` pixels fit.
-    unsafe { std::ptr::copy_nonoverlapping(pixels.as_ptr(), out, n) };
+    let (v, out) = unsafe { (&*v, std::slice::from_raw_parts_mut(out, 320 * 240)) };
+    let seen = Some(v.shown.load(Ordering::Relaxed)).filter(|_| always == 0);
+    let Some(number) = v.engine.copy_framebuffer(seen, out) else {
+        return 0;
+    };
+    v.shown.store(number, Ordering::Relaxed);
     1
 }
 
