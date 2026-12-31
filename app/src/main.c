@@ -66,20 +66,26 @@ static struct {
 /* What the INPUT knob and the MIC/LINE switch are on the XT. AUTO is for VC-2 alone: it brings a voice up to the level
  * that system works best at. A sampled or processed sound keeps its level. */
 static atomic_int in_gain_now = GAIN_AUTO; /* set.gain, for the audio thread */
-static atomic_int in_auto;                 /* AUTO does something: VC-2 */
+static atomic_int in_auto;                 /* VC-2 listens: AUTO does something, and it hears both sides as one */
 static _Atomic float in_peak, in_gain_is;  /* before the gain, since last read; the gain in use */
 
 static void input_level(const float *in, float *out, int frames)
 {
     static float g = 1.f, heard;
     float peak = 0.f, to = 1.f;
-    for (int i = 0; i < 2 * frames; i++)
-        peak = SDL_max(peak, fabsf(in[i]));
+    int voice = atomic_load_explicit(&in_auto, memory_order_relaxed);
+    /* VC-2 hears the right side alone, and a microphone is on the left of most interfaces: it gets both on both */
+    for (int i = 0; i < frames; i++) {
+        float l = in[2 * i], r = in[2 * i + 1];
+        out[2 * i] = voice ? l + r : l;
+        out[2 * i + 1] = voice ? l + r : r;
+        peak = SDL_max(peak, SDL_max(fabsf(out[2 * i]), fabsf(out[2 * i + 1])));
+    }
     int db = atomic_load_explicit(&in_gain_now, memory_order_relaxed);
     float secs = (float)frames / (float)RATE;
     if (db != GAIN_AUTO)
         to = powf(10.f, (float)db / 20.f);
-    else if (atomic_load_explicit(&in_auto, memory_order_relaxed)) {
+    else if (voice) {
         heard = SDL_max(peak, heard * expf(-secs / 1.5f));
         /* below -60 dB there is nobody singing: the gain stays */
         to = heard > 0.001f ? SDL_max(1.f, SDL_min(63.f, 0.5f / heard)) : g;
@@ -91,7 +97,7 @@ static void input_level(const float *in, float *out, int frames)
     for (int i = 0; i < frames; i++) {
         g += step;
         for (int c = 0; c < 2; c++)
-            out[2 * i + c] = SDL_max(-1.f, SDL_min(1.f, in[2 * i + c] * g));
+            out[2 * i + c] = SDL_max(-1.f, SDL_min(1.f, out[2 * i + c] * g));
     }
     g = to;
     if (peak > atomic_load_explicit(&in_peak, memory_order_relaxed))
@@ -201,7 +207,7 @@ static void process(const float *in, float *out, int frames, int have_input, voi
     if (atomic_load(&test_voice) && frames <= 4096) {
         static unsigned phase;
         for (int i = 0; i < frames; i++, phase = (phase + 1) % 401)
-            buzz[2 * i] = buzz[2 * i + 1] = (0.5f - (float)phase / 401.f) * loud;
+            buzz[2 * i] = (0.5f - (float)phase / 401.f) * loud; /* on the left alone, as a microphone is */
         in = buzz, have_input = 1;
     }
     static float level[2 * 4096];

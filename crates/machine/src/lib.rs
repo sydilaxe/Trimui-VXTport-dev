@@ -1180,6 +1180,7 @@ impl Machine {
         if self.par_active
             && self.block_timing
             && let Some(native) = self.native.as_mut()
+            && !takes_interrupt(&self.cpu, &mut self.board)
         {
             let at = self.cpu.pc;
             if self.board.code_pages_dirty() {
@@ -1539,6 +1540,15 @@ fn touch_cap(board: &Board, now: u64) -> u64 {
     u64::MAX
 }
 
+/// Whether the CPU takes an interrupt before its next instruction. One of the host's own routines ([`native`]) must
+/// not start then: some go on at their own start, and a whole screen copied in that way held the audio
+/// interrupt up until the effects chip had run out of input.
+#[inline]
+fn takes_interrupt(cpu: &Cpu, board: &mut Board) -> bool {
+    cpu.sr & sh4::cpu::sr::BL == 0
+        && board.pending_interrupt().is_some_and(|(level, _)| u32::from(level) > (cpu.sr & sh4::cpu::sr::IMASK) >> 4)
+}
+
 /// The block to run at `now` and the next event cycle `cap` (`u64::MAX` for none), if the JIT can
 /// run one exactly (see [`Machine::run_unit`]).
 #[allow(clippy::too_many_arguments, reason = "the machine state the decision reads, passed split for borrowing")]
@@ -1554,10 +1564,7 @@ fn next_block(
     if cpu.is_sleeping() {
         return Err(Fallback::Sleep);
     }
-    if cpu.sr & sh4::cpu::sr::BL == 0
-        && let Some((level, _)) = board.pending_interrupt()
-        && u32::from(level) > (cpu.sr & sh4::cpu::sr::IMASK) >> 4
-    {
+    if takes_interrupt(cpu, board) {
         return Err(Fallback::Irq);
     }
     let id = jit.lookup(board, cpu.pc, Key::of_cpu(cpu)).ok_or(Fallback::NoBlock)?;
@@ -1620,13 +1627,41 @@ impl JitHost for Host<'_> {
         (now < limit).then_some(Resume { limit, irq })
     }
     fn take_over(&mut self, cpu: &mut Cpu) -> Option<u64> {
-        self.native.as_mut()?.run(cpu, self.board)
+        let native = self.native.as_mut()?;
+        if takes_interrupt(cpu, self.board) {
+            return None;
+        }
+        native.run(cpu, self.board)
     }
     fn advance_far(&mut self, from: u64, to: u64) {
         advance_far(self.board, self.panel_seen, from, to);
     }
     fn event_state(&self) -> Option<u64> {
         self.resumes.then_some(self.board.lazy.epoch)
+    }
+}
+
+#[cfg(test)]
+mod interrupt_tests {
+    use super::*;
+
+    #[test]
+    fn an_interrupt_is_taken_above_the_mask_and_not_while_blocked() {
+        let mut m = Machine::new(vec![0; 0x20000], Model::VSynthXt, None);
+        m.cpu.sr &= !(sh4::cpu::sr::BL | sh4::cpu::sr::IMASK);
+        assert!(!takes_interrupt(&m.cpu, &mut m.board), "none is pending");
+        m.board.irl_sources.clear();
+        m.board.irl_sources.push(board::IrlSource::new(13, 1000));
+        m.board.devices_changed();
+        for s in &mut m.board.irl_sources {
+            s.pending = true;
+        }
+        m.board.devices_changed();
+        assert!(takes_interrupt(&m.cpu, &mut m.board));
+        m.cpu.sr |= 13 << 4;
+        assert!(!takes_interrupt(&m.cpu, &mut m.board), "masked");
+        m.cpu.sr = m.cpu.sr & !sh4::cpu::sr::IMASK | sh4::cpu::sr::BL;
+        assert!(!takes_interrupt(&m.cpu, &mut m.board), "blocked");
     }
 }
 

@@ -304,6 +304,9 @@ const ROUTINES: [Entry; 44] = [
 
 /// The clock moves on by this share of the steps.
 const COST: u64 = 4;
+/// At most so many cycles in one go, a quarter of a frame of sound. Interrupts wait for the end of a routine, and
+/// the audio interrupt must not be late: the effects chip runs on zeros when it is, which is a click.
+const LONGEST: u64 = 1_360;
 
 /// The places, for the JIT to stop at.
 pub(crate) const PCS: [u32; ROUTINES.len()] = {
@@ -362,7 +365,7 @@ impl Known {
         let done = work(i, cpu, ram)?;
         cpu.pc = done.pc;
         cpu.retired += done.steps;
-        Some((done.steps / COST).max(1))
+        Some((done.steps / COST).clamp(1, LONGEST))
     }
 }
 
