@@ -56,10 +56,48 @@ static int env_int(const char *n, int def)
 }
 
 /* ================================================================ settings */
+enum { GAIN_AUTO = -1 };
 static struct {
-    int system, fill, pen, sharing; /* sharing: how the engine uses the cores, see sharing_names */
+    int system, fill, pen, sharing, gain; /* gain: of the audio input in dB, or GAIN_AUTO; sharing: how the engine uses the cores, see sharing_names */
     char samples[PATHN], cards[PATHN], projects[PATHN], card[PATHN];
-} set = {.system = VXT_VSYNTH, .fill = 1024, .pen = 1, .sharing = 1, .samples = "samples", .cards = "cards", .projects = "projects"};
+} set = {.gain = GAIN_AUTO, .system = VXT_VSYNTH, .fill = 1024, .pen = 1, .sharing = 1, .samples = "samples", .cards = "cards", .projects = "projects"};
+
+/* ================================================================ the audio input's level */
+/* What the INPUT knob and the MIC/LINE switch are on the XT. AUTO is for VC-2 alone: it brings a voice up to the level
+ * that system works best at. A sampled or processed sound keeps its level. */
+static atomic_int in_gain_now = GAIN_AUTO; /* set.gain, for the audio thread */
+static atomic_int in_auto;                 /* AUTO does something: VC-2 */
+static _Atomic float in_peak, in_gain_is;  /* before the gain, since last read; the gain in use */
+
+static void input_level(const float *in, float *out, int frames)
+{
+    static float g = 1.f, heard;
+    float peak = 0.f, to = 1.f;
+    for (int i = 0; i < 2 * frames; i++)
+        peak = SDL_max(peak, fabsf(in[i]));
+    int db = atomic_load_explicit(&in_gain_now, memory_order_relaxed);
+    float secs = (float)frames / (float)RATE;
+    if (db != GAIN_AUTO)
+        to = powf(10.f, (float)db / 20.f);
+    else if (atomic_load_explicit(&in_auto, memory_order_relaxed)) {
+        heard = SDL_max(peak, heard * expf(-secs / 1.5f));
+        /* below -60 dB there is nobody singing: the gain stays */
+        to = heard > 0.001f ? SDL_max(1.f, SDL_min(63.f, 0.5f / heard)) : g;
+    }
+    /* down at once, up by 24 dB a second at most */
+    if (db == GAIN_AUTO && to > g)
+        to = SDL_min(to, g * powf(10.f, 24.f * secs / 20.f));
+    float step = (to - g) / (float)frames;
+    for (int i = 0; i < frames; i++) {
+        g += step;
+        for (int c = 0; c < 2; c++)
+            out[2 * i + c] = SDL_max(-1.f, SDL_min(1.f, in[2 * i + c] * g));
+    }
+    g = to;
+    if (peak > atomic_load_explicit(&in_peak, memory_order_relaxed))
+        atomic_store_explicit(&in_peak, peak, memory_order_relaxed);
+    atomic_store_explicit(&in_gain_is, g, memory_order_relaxed);
+}
 
 static void settings_load(void)
 {
@@ -73,6 +111,7 @@ static void settings_load(void)
         *v++ = 0;
         if (!strcmp(line, "system")) set.system = atoi(v);
         if (!strcmp(line, "fill")) set.fill = atoi(v);
+        if (!strcmp(line, "gain")) set.gain = !strcmp(v, "auto") ? GAIN_AUTO : SDL_max(0, SDL_min(48, atoi(v)));
         if (!strcmp(line, "pen")) set.pen = SDL_max(0, SDL_min(2, atoi(v)));
         if (!strcmp(line, "threads")) set.sharing = atoi(v) != 0; /* more voice threads made a Brick slower */
         if (!strcmp(line, "samples") && *v) snprintf(set.samples, sizeof set.samples, "%s", v);
@@ -86,6 +125,7 @@ static void settings_load(void)
         set.system = VXT_VSYNTH;
     if (set.fill < 128 || set.fill > 4096)
         set.fill = 1024;
+    atomic_store(&in_gain_now, set.gain);
 }
 
 static void settings_save(void)
@@ -95,6 +135,10 @@ static void settings_save(void)
         return;
     fprintf(f, "system=%d\nfill=%d\npen=%d\nthreads=%d\nsamples=%s\ncards=%s\nprojects=%s\ncard=%s\n", set.system, set.fill, set.pen, set.sharing, set.samples,
             set.cards, set.projects, set.card);
+    if (set.gain == GAIN_AUTO)
+        fprintf(f, "gain=auto\n");
+    else
+        fprintf(f, "gain=%d\n", set.gain);
     int bad = ferror(f);
     if (fclose(f) == 0 && !bad)
         rename("settings.part", "settings.txt");
@@ -153,11 +197,17 @@ static void process(const float *in, float *out, int frames, int have_input, voi
     ua_block_time(&t0, &npf);
     int n = midi_poll_block(ev, at, 64, t0, npf, frames);
     static float buzz[2 * 4096];
+    float loud = powf(10.f, (float)-(atomic_load(&test_voice) - 1) / 20.f); /* 1: full, 41: 40 dB less */
     if (atomic_load(&test_voice) && frames <= 4096) {
         static unsigned phase;
         for (int i = 0; i < frames; i++, phase = (phase + 1) % 401)
-            buzz[2 * i] = buzz[2 * i + 1] = 0.5f - (float)phase / 401.f;
+            buzz[2 * i] = buzz[2 * i + 1] = (0.5f - (float)phase / 401.f) * loud;
         in = buzz, have_input = 1;
+    }
+    static float level[2 * 4096];
+    if (have_input && frames <= 4096) {
+        input_level(in, level, frames);
+        in = level;
     }
     atomic_store(&in_audio, 1);
     Vxt *v = atomic_load(&playing);
@@ -257,6 +307,7 @@ static void engine_start(void)
     vxt = vxt_start(&c);
     if (!vxt)
         state = VXT_FAILED, snprintf(trouble, sizeof trouble, "the engine could not start");
+    atomic_store(&in_auto, set.system == VXT_VC2);
     atomic_store(&playing, vxt);
 }
 
@@ -493,19 +544,23 @@ static int page = PAGE_SYNTH, quit, naming_card, naming_project;
  * when the menu is left (menu_leave) */
 static int want_system, want_sharing;
 
-enum { M_SAMPLES, M_LOAD, M_SAVE, M_CARD, M_NEWCARD, M_EJECT, M_SYSTEM, M_FILL, M_HELPERS, M_STICK, M_AUDIO, M_SPEED, M_FRESH, M_QUIT, M_COUNT };
+enum { M_SAMPLES, M_LOAD, M_SAVE, M_CARD, M_NEWCARD, M_EJECT, M_SYSTEM, M_GAIN, M_FILL, M_HELPERS, M_STICK, M_AUDIO, M_SPEED, M_FRESH, M_QUIT, M_COUNT };
 static int menu_sel;
 static Uint32 fresh_asked;
 
 static void menu_row(int i, char *l, char *v, int n)
 {
     static const char *const names[M_COUNT] = {"Import samples ...", "Load a project (.prj) ...", "Save project as ...", "Insert a CompactFlash image ...",
-        "New CompactFlash image ...", "Eject the card", "System", "Latency", "Engine threads", "Right stick", "Audio settings ...",
+        "New CompactFlash image ...", "Eject the card", "System", "Input level", "Latency", "Engine threads", "Right stick", "Audio settings ...",
         "Speed test (2 minutes)", "Forget the synth's memory", "Quit"};
     snprintf(l, (size_t)n, "%s", names[i]);
     v[0] = 0;
     if (i == M_SYSTEM)
         snprintf(v, (size_t)n, "< %s >", system_names[want_system]);
+    if (i == M_GAIN && set.gain == GAIN_AUTO)
+        snprintf(v, (size_t)n, "< auto for VC-2 >");
+    else if (i == M_GAIN)
+        snprintf(v, (size_t)n, "< +%d dB >", set.gain);
     if (i == M_FILL)
         snprintf(v, (size_t)n, "< %d ms >", (set.fill * 1000 + RATE / 2) / RATE);
     if (i == M_HELPERS)
@@ -693,6 +748,13 @@ static void menu_change(int i, int d)
     static const int fills[] = {128, 256, 384, 512, 768, 1024, 1536, 2048, 3072, 4096};
     if (i == M_SYSTEM)
         want_system = (want_system + d + 3) % 3;
+    if (i == M_GAIN) { /* auto, 0, +6 ... +48 */
+        int k = set.gain == GAIN_AUTO ? 0 : set.gain / 6 + 1;
+        k = SDL_max(0, SDL_min(9, k + d));
+        set.gain = k ? (k - 1) * 6 : GAIN_AUTO;
+        atomic_store(&in_gain_now, set.gain);
+        settings_save();
+    }
     if (i == M_FILL) {
         int k = 0;
         while (k < 9 && fills[k] < set.fill)
@@ -1048,10 +1110,10 @@ static void draw_menu(void)
     draw_box("VXT BRICK " VX_VERSION, "A choose  left/right change  B back  hold MENU: audio");
     for (int i = 0; i < M_COUNT; i++) {
         char l[200], v[200];
-        int y = 62 + i * 26;
+        int y = 62 + i * 24;
         menu_row(i, l, v, sizeof l);
         if (i == menu_sel)
-            gfx_fill(38, y - 4, 564, 25, C_SEL);
+            gfx_fill(38, y - 4, 564, 24, C_SEL);
         gfx_text(50, y, l, C_FG, FONT_SMALL);
         text_fit(590 - SDL_min(270, gfx_text_w(v, FONT_SMALL)), y, 270, v, C_ACC, 0);
     }
@@ -1287,6 +1349,27 @@ static void draw_pen(void)
     }
 }
 
+static float mic_peak; /* the loudest input since the last line of the log */
+
+/* what is heard of the microphone, for VC-2 */
+static void mic_says(char *out, int n, int have)
+{
+    static float shown;
+    static Uint32 at;
+    if (SDL_GetTicks() - at >= 300) {
+        at = SDL_GetTicks();
+        shown = atomic_exchange(&in_peak, 0.f);
+        mic_peak = SDL_max(mic_peak, shown);
+    }
+    if (!have && !atomic_load(&test_voice))
+        snprintf(out, (size_t)n, "MIC: no audio input");
+    else if (shown < 0.0001f)
+        snprintf(out, (size_t)n, "MIC: silent");
+    else
+        snprintf(out, (size_t)n, "MIC %.0f dB  gain +%.0f", (double)(20.f * log10f(shown)),
+                 (double)(20.f * log10f(SDL_max(1.f, atomic_load(&in_gain_is)))));
+}
+
 /* The synth's own load and drops, every 5 s: the log's other lines only know the audio interface. */
 static void synth_log(void)
 {
@@ -1301,15 +1384,25 @@ static void synth_log(void)
     sum += (unsigned)s.load, count++, peak = SDL_max(peak, (unsigned)s.load);
     if (SDL_GetTicks() - said < 5000) return;
     if (s.dropouts < drops) drops = 0;
-    perf_log("SYNTH", "load avg %u%% peak %u%% | drops %u (+%u) | %d frames ready", sum / count, peak, s.dropouts, s.dropouts - drops, s.fill);
+    char mic[64] = "none";
+    UaStatus u;
+    ua_status(&u);
+    float now = atomic_exchange(&in_peak, 0.f);
+    mic_peak = SDL_max(mic_peak, now);
+    if (u.have_input || mic_peak > 0.f)
+        snprintf(mic, sizeof mic, "pair %d, at most %.0f dB, gain +%.0f dB", u.in_pair + 1, (double)(20.f * log10f(SDL_max(1e-6f, mic_peak))),
+                 (double)(20.f * log10f(SDL_max(1.f, atomic_load(&in_gain_is)))));
+    mic_peak = 0.f;
+    perf_log("SYNTH", "load avg %u%% peak %u%% | drops %u (+%u) | %d frames ready | input %s", sum / count, peak, s.dropouts,
+             s.dropouts - drops, s.fill, mic);
     sum = count = peak = 0, drops = s.dropouts, said = SDL_GetTicks();
 }
 
 static int strip_drawn; /* what is in ui is the status line's last picture */
 static void draw_strip(void)
 {
-    static char shown[96 + sizeof toast];
-    char r[96] = "", now[sizeof shown];
+    static char shown[160 + sizeof toast];
+    char r[96] = "", now[sizeof shown], mic[64] = "";
     int saying = SDL_GetTicks() < toast_until, hot = 0;
     if (vxt && state == VXT_READY) {
         VxtStats s;
@@ -1319,8 +1412,10 @@ static void draw_strip(void)
         snprintf(r, sizeof r, "%s%s  %d%%  drops %u", keys_on() ? "KEYS  " : "", u.out_name[0] ? "" : "NO OUTPUT", s.load,
                  s.dropouts);
         hot = s.load > 85;
+        if (set.system == VXT_VC2)
+            mic_says(mic, sizeof mic, u.have_input);
     }
-    snprintf(now, sizeof now, "%s\n%d%s", r, saying ? 1 + toast_bad : 0, saying ? toast : "");
+    snprintf(now, sizeof now, "%s\n%s\n%d%s", r, mic, saying ? 1 + toast_bad : 0, saying ? toast : "");
     if (strip_drawn && !strcmp(now, shown))
         return;
     strcpy(shown, now);
@@ -1330,7 +1425,7 @@ static void draw_strip(void)
     if (saying)
         text_fit(12, STRIP_Y + 7, SCREEN_W - 36 - gfx_text_w(r, FONT_SMALL), toast, toast_bad ? C_WARN : C_FG, 0);
     else
-        gfx_text(12, STRIP_Y + 7, "MENU: samples, cards, quit", C_DIM, FONT_SMALL);
+        gfx_text(12, STRIP_Y + 7, mic[0] ? mic : "MENU: samples, cards, quit", C_DIM, FONT_SMALL);
 }
 
 static void lines(int y, const char *const *l)
@@ -1456,7 +1551,7 @@ static void list_repeat(void)
 
 /* ================================================================ tests */
 /* VX_TEST: a file of what to do and when, in milliseconds after the synth is ready: "<ms> press <button name>",
- * "<ms> release <button name>", "<ms> voice <0|1>" (a buzz as the audio input), "<ms> stick <0|1> <x> <y>", "<ms> shot <file.bmp>", "<ms> quit" */
+ * "<ms> release <button name>", "<ms> voice <0|1..>" (a buzz as the audio input), "<ms> stick <0|1> <x> <y>", "<ms> shot <file.bmp>", "<ms> quit" */
 static FILE *test;
 static long test_at = -1;
 static char test_do[300];

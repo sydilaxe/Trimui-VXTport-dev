@@ -52,7 +52,11 @@ modulation, aftertouch, program changes and MIDI clock go to the synth too.
 - **CompactFlash**: insert a card image (`.img`), make a new one of 128 MB, or eject it. The files are in `cards/`. Changes
   are written back to the image, so keep a copy of an image of a real card.
 - **System**: V-Synth, VC-1 (D-50) or VC-2 (Vocal Designer). Each keeps its own memory.
-- **VC-2** needs a voice: plug in a USB interface with an input. Its input is chosen in the audio settings.
+- **VC-2** needs a voice and held keys: plug in a USB interface with an input. The line below the picture shows how
+  loud the microphone arrives. *MIC: silent* means that the interface sends nothing on the pair chosen in the audio
+  settings (IN CH): on a mixer or recorder, send the microphone to its USB or main left/right channels.
+- **Input level**: the gain of the audio input, as the XT's INPUT knob. *Auto* brings a voice up to level for VC-2 and
+  leaves the input as it is for the other systems.
 - **Latency**: how much sound is kept ready ahead, on top of the interface's own buffer. Lower it until it crackles.
 - **Forget the synth's memory**: start from the system's fresh state.
 
@@ -73,8 +77,13 @@ Since 1.1.0 the busiest parts of the voices, VariPhrase among them, no longer ru
 processor, but do the same in the Brick's own. They were checked number for number against the OS's code, and step in
 only for the OS that they were written for (XT 2.02). `speed.txt` has both: *nothing beside it* as the app runs, and
 *all voices emulated* as before.
-Since 1.1.1 that holds for all three of VariPhrase's players, backwards and standing still too. The COSM filters and
-most of the other oscillators are still emulated. `log.txt` has a line `SYNTH` every five seconds: the engine's own load and drops.
+Since 1.1.1 that holds for all three of VariPhrase's players, backwards and standing still too. Since 1.1.3 it holds for
+most of the COSM filters and effects, the mix of the voices, and the drawing of the synth's screen as well; some of the
+oscillators are still emulated.
+
+A knob costs more than a note: for each of its steps the OS unpacks the whole patch and draws its whole screen again. The
+app sends 30 of them a second for each knob at most, and always the last one.
+`log.txt` has a line `SYNTH` every five seconds: the engine's own load and drops.
 
 ## Build
 

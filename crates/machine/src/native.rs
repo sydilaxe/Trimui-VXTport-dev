@@ -32,6 +32,11 @@ pub(crate) trait Ram {
     /// At most a page.
     fn store<const N: usize>(&mut self, at: u32, bytes: &[u8; N]);
     fn store_some(&mut self, at: u32, bytes: &[u8]);
+    /// Whether the picture that the display shows has `len` bytes at `at`, for [`Ram::show`].
+    fn shows(&self, _at: u32, _len: usize) -> bool {
+        false
+    }
+    fn show(&mut self, _at: u32, _bytes: &[u8]) {}
     /// Up to 64 of them.
     #[inline(always)]
     fn store_floats(&mut self, at: u32, floats: &[f32]) {
@@ -64,6 +69,14 @@ impl Ram for Board {
     #[inline(always)]
     fn store_some(&mut self, at: u32, bytes: &[u8]) {
         self.put(at & PHYS, bytes);
+    }
+    fn shows(&self, at: u32, len: usize) -> bool {
+        self.picture_index(at & PHYS, len).is_some()
+    }
+    fn show(&mut self, at: u32, bytes: &[u8]) {
+        if let Some(i) = self.picture_index(at & PHYS, bytes.len()) {
+            self.video.write_some(i, bytes);
+        }
     }
     #[inline(always)]
     fn store_floats(&mut self, at: u32, floats: &[f32]) {
@@ -114,7 +127,7 @@ const BANDS: [(u32, u32, u64); 3] = [
     (TAPS, 0x600, 0x59bb_9c54_9be5_6711),
 ];
 
-const ROUTINES: [Entry; 10] = [
+const ROUTINES: [Entry; 44] = [
     Entry { pc: 0x894f_5720, code: &[(0x894f_5720, 0x138, 0x3190_6dcb_1686_f5aa)] },
     Entry {
         pc: 0x8950_7520,
@@ -175,6 +188,118 @@ const ROUTINES: [Entry; 10] = [
         code: &[(0x8950_0e60, 0xe8, 0xde24_62e2_59ee_3e7a), (0x8950_0f90, 0x2c, 0x171d_d92f_a196_998c)],
     },
     Entry { pc: 0x894f_e9c0, code: &[(0x894f_e9c0, 0x212, 0x9052_2af9_e922_0f3f)] },
+    Entry { pc: 0x894f_1540, code: &[(0x894f_08f0, 0x54, 0xfa8a_d61f_6a2a_dbe1), (0x894f_09b0, 0x5e, 0xf1f1_6bd3_331e_d96b), (0x894f_0ab8, 0x8, 0x7479_0a30_8d3b_07d0), (0x894f_0acc, 0x4, 0xd5d5_887b_f3fa_f31e), (0x894f_1540, 0x46, 0x4607_1aef_8852_2eca)] },
+    Entry { pc: 0x894d_b220, code: &[(0x894d_b220, 0x72, 0x21ae_d46c_79be_db17), (0x894d_b3c0, 0xc, 0x2252_67f7_6891_6027)] },
+    Entry { pc: 0x894d_b2b0, code: &[(0x894d_b2b0, 0x6c, 0x6b71_5e99_3fa6_4b71), (0x894d_b3cc, 0x8, 0xdfc7_54b9_9d39_d02f)] },
+    Entry { pc: 0x894d_b3e0, code: &[(0x894d_b3e0, 0x28c, 0xe3e0_8adc_9c1e_db6f), (0x894d_b6b0, 0x1c, 0x6cb2_4af1_7a55_74b7)] },
+    Entry { pc: 0x8952_7d80, code: &[(0x8952_7d80, 0x64, 0xd014_80f0_c6fc_5bd2), (0x8952_7df0, 0x4, 0xc1fd_686c_c90d_8de2)] },
+    Entry { pc: 0x8952_7e00, code: &[(0x8952_7e00, 0x5e, 0x7af2_9b55_5d50_7528), (0x8952_7e60, 0x4, 0x1d40_290d_fa20_c0be), (0x8952_7e70, 0x4, 0xc1fd_686c_c90d_8de2)] },
+    Entry { pc: 0x894a_7c30, code: &[(0x894a_7c30, 0x56, 0x17ab_ba4b_9c22_17fe)] },
+    Entry { pc: 0x894f_4e78, code: &[(0x894f_4e78, 0x26, 0x76ed_86cc_3e6b_7364)] },
+    Entry {
+        pc: 0x8950_0786,
+        code: &[(0x8950_0786, 0x136, 0xfa37_22c6_ab30_754c)],
+    },
+    Entry {
+        pc: 0x8950_79c0,
+        code: &[(0x8950_4910, 0x36, 0x7bda_b4ab_e496_95c8), (0x8950_4950, 0x64, 0x97c1_5187_a0e7_1818), (0x8950_4a34, 0x8, 0xeef7_3a30_e06d_b46a), (0x8950_79c0, 0x134, 0x11d7_ea71_2b07_f2ea), (0x8950_7d20, 0x18, 0xf430_9735_dfa4_4f21)],
+    },
+    Entry {
+        pc: 0x894f_a926,
+        code: &[(0x894f_a926, 0xa4, 0x013d_aa65_4a89_06cd)],
+    },
+    Entry {
+        pc: 0x894f_dac4,
+        code: &[(0x894f_daac, 0xc, 0x36d8_4555_20a9_1165), (0x894f_dac0, 0x4, 0x3e29_99d7_ab2a_c84c), (0x894f_dac4, 0x392, 0x686c_a8a2_3e67_5f71)],
+    },
+    Entry {
+        pc: 0x8950_80b4,
+        code: &[(0x8950_80b4, 0x1c, 0x1e65_8341_10f4_2cbb), (0x8950_80dc, 0xb8, 0x77ee_45ca_55bf_4263)],
+    },
+    Entry {
+        pc: 0x8950_83c2,
+        code: &[(0x8950_83c2, 0x2a, 0x849d_5912_1123_5d37), (0x8950_83f8, 0xe6, 0x14a7_3b90_51df_bbf4)],
+    },
+    Entry {
+        pc: 0x8950_2066,
+        code: &[(0x8950_2066, 0xa4, 0x39f7_8220_e2b9_46dd)],
+    },
+    Entry {
+        pc: 0x8950_213e,
+        code: &[(0x8950_213e, 0xa4, 0xe664_7b9d_1b0e_6d3d)],
+    },
+    Entry {
+        pc: 0x8950_2216,
+        code: &[(0x8950_2216, 0x9c, 0x13ca_f0ae_5648_60b9)],
+    },
+    Entry {
+        pc: 0x8950_22e6,
+        code: &[(0x8950_22e6, 0xac, 0xda05_f6a9_ea49_1bb9)],
+    },
+    Entry {
+        pc: 0x8950_23c6,
+        code: &[(0x8950_23c6, 0xac, 0x6b9a_26e6_3e9f_9abd)],
+    },
+    Entry {
+        pc: 0x8950_24a8,
+        code: &[(0x8950_24a8, 0x64, 0x92ee_9e9c_f501_2755)],
+    },
+    Entry {
+        pc: 0x894f_ac3c,
+        code: &[(0x894f_ac3c, 0x15a, 0x8c47_339a_e60a_eda2)],
+    },
+    Entry {
+        pc: 0x8952_7bc2,
+        code: &[(0x8952_7bc2, 0x68, 0xc192_0140_8f27_621b)],
+    },
+    Entry {
+        pc: 0x8952_7aee,
+        code: &[(0x8952_7aee, 0x62, 0xfa3f_1c9a_69d4_406a)],
+    },
+    Entry {
+        pc: 0x8950_1992,
+        code: &[(0x8950_1992, 0xd8, 0xa4c6_9f37_6256_7f57)],
+    },
+    Entry {
+        pc: 0x8950_1ada,
+        code: &[(0x8950_1ada, 0xf0, 0x57f9_189a_0d9c_4fd1)],
+    },
+    Entry {
+        pc: 0x8950_3cf4,
+        code: &[(0x8950_3cf4, 0x1de, 0x1c92_4a1f_acd4_0b9c)],
+    },
+    Entry {
+        pc: 0x8931_ea84,
+        code: &[(0x8931_ea84, 0xb4, 0x45c2_ffea_4d32_39d5)],
+    },
+    Entry {
+        pc: 0x8931_df78,
+        code: &[(0x8931_df78, 0x90, 0x5094_c3b1_2e64_4070)],
+    },
+    Entry {
+        pc: 0x8931_e052,
+        code: &[(0x8931_e052, 0x1be, 0x5481_4773_84de_2a1c)],
+    },
+    Entry {
+        pc: 0x894d_f94a,
+        code: &[(0x8947_d310, 0x8, 0x78d5_62a3_e5da_70e6), (0x8947_d3d0, 0x4, 0x5e26_bf06_2d40_a517), (0x8948_17b0, 0x40, 0x01fc_489e_c872_b206), (0x8948_1860, 0x48, 0x8288_f1b6_a043_28e4), (0x8948_1a20, 0x4, 0x3b32_acb6_c2e4_b22d), (0x8948_4310, 0x12, 0x3808_5a8b_4100_b7c7), (0x8948_4540, 0x8, 0xc9b7_70a9_485d_22b5), (0x894d_f94a, 0x112, 0x2fb2_4592_7c56_3c21), (0x894d_fb28, 0x10, 0xc722_f6a7_9ab8_3504)],
+    },
+    Entry {
+        pc: 0x8802_868a,
+        code: &[(0x8802_868a, 0x36, 0x73cd_134e_fe8c_9291)],
+    },
+    Entry {
+        pc: 0x8931_d910,
+        code: &[(0x8931_d910, 0x10, 0x7411_4cdf_a7eb_5aef), (0x8931_05d0, 0x6, 0x4c93_e3cb_feff_3d51), (0x8931_07c4, 0x4, 0x9f12_d66a_e1e1_32ba), (0x8952_fedc, 0x5e, 0x96f1_a75d_8162_add1)],
+    },
+    Entry {
+        pc: 0x8948_0dca,
+        code: &[(0x8948_0dca, 0x14, 0x25c7_15e6_ab9e_c40e)],
+    },
+    Entry {
+        pc: 0x8931_5cb0,
+        code: &[(0x8931_5cb0, 0x8c, 0x5ead_4ca6_f0a4_fafe), (0x8931_5e10, 0x4, 0x2b40_267e_688d_316d), (0x8932_7f00, 0x42, 0x1859_03d4_259c_7b51)],
+    },
 ];
 
 /// The clock moves on by this share of the steps.
@@ -191,6 +316,23 @@ pub(crate) const PCS: [u32; ROUTINES.len()] = {
     all
 };
 
+/// Which of [`SLOTS`] is for `pc`. The factor is one that gives each of [`PCS`] its own.
+const fn slot(pc: u32) -> usize {
+    (pc.wrapping_mul(0x9be3_cecb) >> 24) as usize
+}
+
+/// The numbers of the routines by [`slot`]; 255 for none.
+static SLOTS: [u8; 256] = {
+    let mut slots = [255; 256];
+    let mut i = 0;
+    while i < PCS.len() {
+        assert!(slots[slot(PCS[i])] == 255, "two places have one slot: choose another factor");
+        slots[slot(PCS[i])] = i as u8;
+        i += 1;
+    }
+    slots
+};
+
 /// Which routines may be used: those whose code is in memory.
 #[derive(Clone, Copy, Default, Debug)]
 pub(crate) struct Known(Option<[bool; ROUTINES.len()]>);
@@ -205,11 +347,10 @@ impl Known {
     /// cycles it is to take.
     #[inline]
     pub(crate) fn run(&mut self, cpu: &mut Cpu, ram: &mut impl Ram) -> Option<u64> {
-        // All places are in this range, and few others that a unit starts with.
-        if !(0x894f_5720..=0x8950_eab8).contains(&cpu.pc) {
+        let i = usize::from(SLOTS[slot(cpu.pc)]);
+        if PCS.get(i) != Some(&cpu.pc) {
             return None;
         }
-        let i = PCS.iter().position(|p| *p == cpu.pc)?;
         if !self.0.get_or_insert_with(|| ROUTINES.each_ref().map(|e| is_code(e, ram)))[i] {
             return None;
         }
@@ -239,6 +380,40 @@ fn work(i: usize, cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
         7 => partials(cpu, ram),
         8 => comb(cpu, ram),
         9 => lofi(cpu, ram),
+        10 => ticks(cpu, ram),
+        11 => from_effects(cpu, ram),
+        12 => to_whole(cpu, ram),
+        13 => sends(cpu, ram),
+        14 => cross(cpu, ram),
+        15 => shaped(cpu, ram),
+        16 => peaks(cpu, ram),
+        17 => clear(cpu, ram),
+        18 => feedback_lines(cpu, ram),
+        19 => echo(cpu, ram),
+        20 => short_line(cpu, ram),
+        21 => shifter(cpu, ram),
+        22 => pulse(cpu, ram),
+        23 => bent(cpu, ram),
+        24 => svf::<0>(cpu, ram),
+        25 => svf::<1>(cpu, ram),
+        26 => svf::<2>(cpu, ram),
+        27 => svf::<3>(cpu, ram),
+        28 => svf::<4>(cpu, ram),
+        29 => svf_two(cpu, ram),
+        30 => gate(cpu, ram),
+        31 => moving_delay(cpu, ram),
+        32 => swell(cpu, ram),
+        33 => ladder(cpu, ram),
+        34 => ladder_stereo(cpu, ram),
+        35 => shaper(cpu, ram),
+        36 => picture(cpu, ram),
+        37 => letter_on_paper(cpu, ram),
+        38 => letter_alone(cpu, ram),
+        39 => matrix_row(cpu, ram),
+        40 => to_display(cpu, ram),
+        41 => rectangle(cpu, ram),
+        42 => read_on(cpu, ram),
+        43 => to_draw_again(cpu, ram),
         _ => None,
     }
 }
@@ -956,6 +1131,39 @@ fn grain_shape(s: &mut Solo) {
     }
 }
 
+/// Where a sample that goes backwards stops next, if it has come to a stop, `0x2c`, and has nothing to do there but to
+/// stay: the end of its last piece; and whether that is where it would turn round. `None` where the OS has to find another piece, or turn round.
+fn stays(s: &Solo, ram: &mut impl Ram, time: i32) -> Option<(i32, bool)> {
+    let stop = s.i(0x2c);
+    let piece = s.i(0x6c).cast_unsigned();
+    let first = Part::<4>::load(ram, piece.wrapping_add(4))?.i(0);
+    let turn = Part::<8>::load(ram, piece.wrapping_add(0x21c))?;
+    let (kind, turn) = (turn.h(2), turn.i(4));
+    let flags = s.bytes[3];
+    if first == stop && flags & 0x28 != 0 || turn == stop && flags & 8 == 0 && s.bytes[0] & 1 != 0 {
+        return None;
+    }
+    let mut next = s.i(0x24);
+    if next == stop {
+        // With no piece before this one, and nothing that changes the flags.
+        let plain = match s.bytes[5] {
+            1 => s.bytes[2] & 1 == 0 && flags & 9 == 0,
+            2 | 3 => s.bytes[2] & 5 != 5,
+            _ => true,
+        };
+        if !plain || s.h(0xc) > 0 {
+            return None;
+        }
+    }
+    if (flags & 8 != 0 || time > first) && first > next {
+        next = first;
+    }
+    if flags & 8 == 0 && kind > 0 && (s.bytes[0] & 1 != 0 || time > turn) && turn > next {
+        next = turn;
+    }
+    Some((next, turn == stop && flags & 8 == 0))
+}
+
 /// A sample whose pitch and time go apart by two overlapping grains, one frame after the other. `r8` the
 /// oscillator, `r9` and `r10` its parts, `r11` the output, `r12` the frames that are left. The OS does the frames in
 /// which the sample comes to a mark, its end or a loop.
@@ -987,29 +1195,70 @@ fn grains<const C: usize>(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
     };
     while done < frames {
         let low = s.i(0x3c).wrapping_add(speed);
-        let time = s.i(0x38).wrapping_add(low >> 20);
+        let mut time = s.i(0x38).wrapping_add(low >> 20);
+        let mut part = low & 0xf_ffff;
         let back = if speed > 0 {
-            if time >= s.i(0x1c) || time >= s.i(0x2c) || time >= s.i(P + 0x10) {
+            let over = time >= s.i(0x1c);
+            if over {
+                if s.bytes[0] & 0x88 == 8 {
+                    break;
+                }
+                (time, part) = (s.i(0x1c), 0);
+            }
+            if time >= s.i(0x2c) {
                 break;
+            }
+            // The next mark counts only if it comes before the end.
+            let mark = s.i(P + 0x10);
+            if time >= mark {
+                let more = Part::<2>::load(ram, s.i(P + 0x18).cast_unsigned())?.h(0);
+                if s.i(0x1c) > mark.wrapping_add(more) {
+                    break;
+                }
+            }
+            if over {
+                s.bytes[4] = 1;
             }
             false
         } else if speed < 0 {
             let least = if s.bytes[3] & 8 != 0 { 0 } else { s.i(0x18) };
-            if least >= time || s.i(0x2c) >= time || s.i(P + 0xc) > time {
+            let over = least >= time;
+            if over {
+                if s.bytes[0] & 0x88 == 8 {
+                    break;
+                }
+                (time, part) = (least, 0);
+            }
+            if s.i(0x2c) >= time {
+                let Some((next, turned)) = stays(&s, ram, time) else {
+                    break;
+                };
+                // The OS compares the mark with the next stop here, not with the time.
+                if s.i(P + 0xc) > next {
+                    break;
+                }
+                if s.i(0x24) == s.i(0x2c) {
+                    s.bytes[4] = 0xff;
+                }
+                if turned {
+                    s.bytes[3] &= !0x10;
+                    s.put(0x9c, 1.0);
+                }
+                s.set(0x2c, next);
+            } else if s.i(P + 0xc) > time {
                 break;
+            }
+            if over {
+                s.bytes[4] = 0xff;
             }
             true
         } else {
             // Time stands still: the place goes to where it is.
-            let back = s.i(0x38) < s.i(P + 0x28);
-            if !back && time >= s.i(P + 0x10) {
-                break;
-            }
-            back
+            s.i(0x38) < s.i(P + 0x28)
         };
         if speed != 0 {
             s.set(0x38, time);
-            s.set(0x3c, low & 0xf_ffff);
+            s.set(0x3c, part);
         }
         place(&mut s, ram, back)?;
         let grain = s.i(G + 0xc).wrapping_add(0x1000);
@@ -1364,6 +1613,1281 @@ fn last_stage(s: &mut Part<CHANNEL>, end: [f32; 3]) {
     }
 }
 
+/// What the OS does all the time, notes or not: every 10 ms it moves its 384 clocks (envelopes and LFOs among them)
+/// on by `r5`. A clock has 56 bytes: its rate or, for one that a beat drives, two; its place at 0x10; and where to
+/// stop. `r4` what holds them.
+fn ticks(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    const SIZE: usize = 56;
+    const GROUP: usize = 8;
+    let k = Part::<0x18>::load(ram, 0x894f_0ab8)?;
+    let (most, per, back) = (k.f(0), k.f(4), k.f(0x14));
+    let by = f32::from(cpu.r[5] as i16);
+    let first = cpu.r[4].wrapping_add(0x3040);
+    let mut groups = 0;
+    while groups < 384 / GROUP {
+        let mut g = Part::<{ SIZE * GROUP }>::load(ram, first.wrapping_add((groups * GROUP * SIZE) as u32))?;
+        for o in (0..SIZE * GROUP).step_by(SIZE) {
+            let beat = g.i(o + 0x18) != 0;
+            let rate = if beat { most / (g.f(o + 0x24) * g.f(o + 8) * per) } else { g.f(o + 8) * most / per };
+            let rate = if rate > most {
+                most
+            } else if 1.0 > rate {
+                1.0
+            } else {
+                rate
+            };
+            let mut at = fma(by, rate, g.f(o + 0x10));
+            if beat {
+                let end = g.f(o + 0x20);
+                if !(end > at) && g.i(o + 0x28) == 0 {
+                    at = end;
+                }
+            }
+            if at > most {
+                at += back;
+                g.set(o + 0x28, 0);
+            }
+            g.put(o + 0x10, at);
+        }
+        g.store(ram);
+        groups += 1;
+    }
+    Some(Done { pc: cpu.pr, steps: 384 * 45 })
+}
+
+/// Rooms for the sound to and from the effects: eight times four stereo frames.
+const FRAMES_OUT: usize = 0x400;
+const DRY: u32 = 0x89cf_7a78;
+
+/// The effects' sound comes from memory that the CPU does not cache.
+fn from_effects(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let half = Part::<4>::load(ram, 0x89cf_76ec)?.i(0).cast_unsigned();
+    let input = Part::<FRAMES_OUT>::load(ram, (half << 10).wrapping_add(0xacc6_0000))?;
+    let mut out = Part::<0x200> { at: 0x89cf_76f8, bytes: [0; 0x200] };
+    for (to, from) in out.bytes.as_chunks_mut::<16>().0.iter_mut().zip(input.bytes.as_chunks::<32>().0) {
+        to.copy_from_slice(&from[..16]);
+    }
+    out.store(ram);
+    Some(Done { pc: cpu.pr, steps: 640 })
+}
+
+/// The voices' sum in whole numbers.
+fn to_whole(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let input = Part::<FRAMES_OUT>::load(ram, 0x89d2_cb10)?;
+    let mut out = Part::<FRAMES_OUT> { at: DRY, bytes: [0; FRAMES_OUT] };
+    for (to, from) in out.bytes.as_chunks_mut::<4>().0.iter_mut().zip(input.bytes.as_chunks::<4>().0) {
+        *to = whole(f32::from_le_bytes(*from)).to_le_bytes();
+    }
+    out.store(ram);
+    Some(Done { pc: cpu.pr, steps: 1900 })
+}
+
+/// Adds what else goes to the effects, each part if it is on, and hands it all over. `r4` says whether the last one
+/// has a place of its own.
+fn sends(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let own = Part::<4>::load(ram, cpu.r[4].wrapping_add(0x20))?.i(0) != 0;
+    let on = Part::<0x10>::load(ram, 0x89cf_7e88)?;
+    // The three inputs: 16 bytes a frame, 8 and 4.
+    let from = Part::<0x380>::load(ram, 0x89cf_76f8)?;
+    let mut out = Part::<FRAMES_OUT>::load(ram, DRY)?;
+    let mut steps = 700;
+    let mut add = |on: bool, f: &dyn Fn(usize) -> [i32; 2]| {
+        if on {
+            steps += 600;
+            for i in 0..32 {
+                for (c, v) in f(i).into_iter().enumerate() {
+                    out.set(32 * i + 4 * c, out.i(32 * i + 4 * c).wrapping_add(v));
+                }
+            }
+        }
+    };
+    add(on.i(0) != 0, &|i| [0, 4].map(|c| from.i(16 * i + c) >> 4 & !0xff));
+    add(on.i(4) != 0, &|i| [0, 4].map(|c| from.i(16 * i + c) >> 1));
+    add(on.i(8) != 0, &|i| [0, 4].map(|c| from.i(0x200 + 8 * i + c)));
+    add(on.i(12) != 0 && !own, &|i| [from.i(0x300 + 4 * i); 2]);
+    if on.i(12) != 0 && own {
+        steps += 400;
+        for i in 0..32 {
+            for c in [0x18, 0x1c] {
+                out.set(32 * i + c, from.i(0x300 + 4 * i));
+            }
+        }
+    }
+    out.store(ram);
+    let half = Part::<4>::load(ram, 0x89cf_76e8)?.i(0).cast_unsigned();
+    out.at = (half << 10).wrapping_add(0xacc5_f800);
+    out.store(ram);
+    Some(Done { pc: cpu.pr, steps })
+}
+
+/// The mean of two sounds, each with a gain on its way to its target. `r4` the gains, `r5` and `r6` the sounds,
+/// stereo, `r7` the output.
+fn cross(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let share = Part::<4>::load(ram, 0x8952_7df0)?.f(0);
+    let s = Part::<0x20>::load(ram, cpu.r[4])?;
+    let a = Part::<{ STEP * 8 }>::load(ram, cpu.r[5])?;
+    let b = Part::<{ STEP * 8 }>::load(ram, cpu.r[6])?;
+    let mut out = Part::<{ STEP * 8 }> { at: cpu.r[7], bytes: [0; STEP * 8] };
+    let mut gain: [f32; 2] = s.floats(0x18);
+    let step = [(s.f(4) - gain[0]) * share, (s.f(8) - gain[1]) * share];
+    for i in 0..STEP {
+        for o in [8 * i, 8 * i + 4] {
+            out.put(o, fma(b.f(o), gain[1], a.f(o) * gain[0]));
+        }
+        gain[0] += step[0];
+        gain[1] += step[1];
+    }
+    out.store(ram);
+    ram.store_floats(cpu.r[4].wrapping_add(0x18), &gain);
+    Some(Done { pc: cpu.pr, steps: 480 })
+}
+
+/// A ring modulator with three gains on their way: `r5` the sound, `r6` what shapes it, `r7` the output.
+fn shaped(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let share = Part::<4>::load(ram, 0x8952_7e70)?.f(0);
+    let s = Part::<0x24>::load(ram, cpu.r[4])?;
+    let a = Part::<{ STEP * 8 }>::load(ram, cpu.r[5])?;
+    let b = Part::<{ STEP * 8 }>::load(ram, cpu.r[6])?;
+    let mut out = Part::<{ STEP * 8 }> { at: cpu.r[7], bytes: [0; STEP * 8] };
+    let mut gain: [f32; 3] = s.floats(0x18);
+    let step: [f32; 3] = std::array::from_fn(|i| (s.f(4 + 4 * i) - gain[i]) * share);
+    for i in 0..STEP {
+        for o in [8 * i, 8 * i + 4] {
+            out.put(o, (b.f(o) * gain[0] + gain[1]) * gain[2] * a.f(o));
+        }
+        for k in 0..3 {
+            gain[k] += step[k];
+        }
+    }
+    out.store(ram);
+    ram.store_floats(cpu.r[4].wrapping_add(0x18), &gain);
+    Some(Done { pc: cpu.pr, steps: 530 })
+}
+
+/// The peaks of a stereo sound in whole numbers, for the meters. `r4` where they are, `r5` the sound.
+fn peaks(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let mut top = Part::<8>::load(ram, cpu.r[4].wrapping_add(0x138))?;
+    let sound = Part::<{ STEP * 8 }>::load(ram, cpu.r[5].wrapping_add(8))?;
+    for c in [0, 4] {
+        let most = (0..STEP).fold(top.i(c), |most, i| most.max(sound.i(8 * i + c).wrapping_abs()));
+        top.set(c, most);
+    }
+    top.store(ram);
+    Some(Done { pc: cpu.pr, steps: 850 })
+}
+
+/// Silence for the voices' sum: the loop. `r2` where, `r6` how many times 32 bytes.
+fn clear(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    if cpu.r[6] != 32 || cpu.r[5] != 32 || cpu.fr[(cpu.fpscr >> 21 & 1) as usize][8] != 0 {
+        return None;
+    }
+    ram.load::<FRAMES_OUT>(cpu.r[2])?;
+    ram.store(cpu.r[2], &[0; FRAMES_OUT]);
+    cpu.r[2] = cpu.r[2].wrapping_add(FRAMES_OUT as u32);
+    cpu.r[5] = 0;
+    cpu.r[6] = 0;
+    cpu.r[0] = 4;
+    Some(Done { pc: 0x894f_4e9e, steps: 600 })
+}
+
+/// The bank of float registers in use, and the other one.
+#[inline(always)]
+fn banks(cpu: &Cpu) -> [usize; 2] {
+    let now = (cpu.fpscr >> 21 & 1) as usize;
+    [now, 1 - now]
+}
+
+#[inline(always)]
+fn regs(cpu: &Cpu, bank: usize) -> [f32; 16] {
+    cpu.fr[bank].map(f32::from_bits)
+}
+
+#[inline(always)]
+fn put_regs(cpu: &mut Cpu, bank: usize, f: &[f32; 16]) {
+    cpu.fr[bank] = f.map(f32::to_bits);
+}
+
+/// `n` samples of the ring of `size` at `line`, those from place `first` on as they were `delay` ago.
+#[inline]
+fn past(ram: &mut impl Ram, line: u32, size: usize, first: usize, delay: usize, n: usize) -> Option<[f32; STEP]> {
+    let from = if first >= delay { first - delay } else { first + size - delay };
+    let mut bytes = [0u8; 4 * STEP];
+    let (a, b) = bytes[..4 * n].split_at_mut(4 * n.min(size - from));
+    ram.load_some(line.wrapping_add(4 * from as u32), a)?;
+    if !b.is_empty() {
+        ram.load_some(line, b)?;
+    }
+    let b = bytes.as_chunks::<4>().0;
+    Some(std::array::from_fn(|i| f32::from_le_bytes(b[i])))
+}
+
+/// Puts samples into the ring from place `first` on.
+#[inline]
+fn put_line(ram: &mut impl Ram, line: u32, size: usize, first: usize, new: &[f32]) {
+    let (a, b) = new.split_at(new.len().min(size - first));
+    ram.store_floats(line.wrapping_add(4 * first as u32), a);
+    if !b.is_empty() {
+        ram.store_floats(line, b);
+    }
+}
+
+/// The sample `delay` before number `i`: one of this step if it is that new.
+#[inline(always)]
+fn ago(old: &[f32; STEP], new: &[f32; STEP], delay: usize, i: usize) -> f32 {
+    if delay != 0 && i >= delay { new[i - delay] } else { old[i] }
+}
+
+/// Two delay lines that feed themselves, each with a filter and an all-pass in its way, for one channel, on both
+/// sides, in place.
+fn feedback_lines(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let count = cpu.r[13] as usize;
+    let size = usize::try_from(cpu.r[12].cast_signed()).ok()?;
+    let last = usize::try_from(cpu.r[6].cast_signed()).ok()?;
+    let delays = [cpu.r[2], cpu.r[3], cpu.r[4], cpu.r[5]].map(|d| d as usize);
+    if count != STEP || size < STEP || last >= size || delays.iter().any(|d| *d >= size) {
+        return None;
+    }
+    let mut own = Part::<0x28>::load(ram, cpu.r[1].wrapping_add(0x34))?;
+    let mut frames = Part::<{ STEP * 8 }>::load(ram, cpu.r[7])?;
+    let glide = Part::<8>::load(ram, cpu.r[11])?;
+    let first = if last + 1 >= size { 0 } else { last + 1 };
+    let lines = [cpu.r[9], cpu.r[14]];
+    let mut old = [[0f32; STEP]; 4];
+    for k in 0..4 {
+        old[k] = past(ram, lines[k & 1], size, first, delays[k], STEP)?;
+    }
+    let mut new = [[0f32; STEP]; 2];
+    let [bank, other] = banks(cpu);
+    let mut f = regs(cpu, bank);
+    let mut now = [0, 1];
+    let mut kept = [0f32; 2];
+    for i in 0..STEP {
+        if i % 4 == 0 {
+            f[4] += own.f(0x20);
+            let level = own.f(0xc);
+            own.put(0xc, fma(glide.f(0), own.f(0x24) - level, level));
+        }
+        let x = frames.f(8 * i) - own.f(0);
+        own.put(0, own.f(0) + own.f(4) * x);
+        kept = [f[4], f[5]];
+        let mut sum = 0.0;
+        for c in 0..2 {
+            // The registers of this line: its filter, the all-pass's share and past, and what went in before.
+            let (low, share, was, fed) = (14 + c, 8 + c, 10 + 2 * c, 11 + 2 * c);
+            let a = ago(&old[now[c]], &new[c], delays[now[c]], i) * (1.0 - f[5]);
+            let b = ago(&old[2 + c], &new[c], delays[2 + c], i) * f[5];
+            f[low] = f[low] * (1.0 - f[7]) + (b + a) * f[7];
+            let t = f[low] - (1.0 - f[share]) * f[was];
+            let y = (1.0 - f[share]) * t + f[was];
+            f[was] = t;
+            let z = (x - y) * f[4];
+            let v = f[fed] * f[6] + (1.0 + f[6]) * z + y;
+            f[fed] = z;
+            new[c][i] = v;
+            sum = if c == 0 { v } else { v + sum };
+        }
+        let y = sum * own.f(0xc);
+        frames.put(8 * i, y);
+        frames.put(8 * i + 4, y);
+        f[5] += glide.f(4);
+        if f[5] > 1.0 {
+            f[5] = 1.0;
+            own.put(0x14, own.f(0x18));
+            now = [2, 3];
+        }
+    }
+    put_regs(cpu, bank, &f);
+    cpu.fr[other][4] = kept[0].to_bits();
+    cpu.fr[other][5] = kept[1].to_bits();
+    for c in 0..2 {
+        put_line(ram, lines[c], size, first, &new[c]);
+    }
+    own.store(ram);
+    frames.store(ram);
+    cpu.r[6] = ((first + STEP - 1) % size) as u32;
+    cpu.r[7] = cpu.r[7].wrapping_add(8 * STEP as u32);
+    if now == [2, 3] {
+        cpu.r[2] = cpu.r[4];
+        cpu.r[3] = cpu.r[5];
+    }
+    cpu.r[13] = 0;
+    Some(Done { pc: 0x8950_08bc, steps: 4700 })
+}
+
+/// A tape echo of 8 bits as an oscillator: a triangle, less what two heads of the tape hold, goes onto the tape.
+/// The CPU's stack holds most of its values.
+fn echo(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    const LEN: usize = 2700;
+    let count = cpu.r[11] as usize;
+    if count == 0 || count > STEP {
+        return None;
+    }
+    let mut s = Part::<0x34>::load(ram, cpu.r[15])?;
+    let k = Part::<0x18>::load(ram, 0x8950_7d20)?;
+    let first = Part::<0x14>::load(ram, 0x8950_7a6c)?;
+    let unit = Part::<8>::load(ram, 0x8950_4a34)?;
+    let (unit, tape) = (unit.f(0), unit.i(4).cast_unsigned());
+    let tape = tape.wrapping_add(cpu.r[9].wrapping_mul(LEN as u32));
+    let held = Part::<LEN>::load(ram, tape)?;
+    let mut held = held.bytes;
+    let mut place = Part::<4>::load(ram, cpu.r[10])?.i(0);
+    let mut low = Part::<4>::load(ram, cpu.r[8])?.f(0);
+    let goal = Part::<4>::load(ram, s.i(8).cast_unsigned().wrapping_add(0x80))?.f(0);
+    let resets = s.i(0xc);
+    let bank = banks(cpu)[0];
+    let mut f = regs(cpu, bank);
+    let (one, mut gain, mut phase) = (f[12], f[13], f[15]);
+    let mut bit = cpu.r[14];
+    let mut ends = cpu.r[13];
+    let (peak, step, fade) = (s.f(0x18), s.f(0x14), s.f(0x24));
+    let times = [s.f(0), s.f(0) * s.f(0x2c)];
+    let mut noise = s.f(0x20);
+    let mut out = [0f32; 2 * STEP];
+    let mut written = [(0usize, 0u8); STEP];
+    let mut last = 0.0;
+    for i in 0..count {
+        if bit & resets.cast_unsigned() != 0 {
+            phase = 0.0;
+        }
+        let rise = if peak > phase { phase / peak } else { (one - phase) / s.f(0x28) };
+        phase += step;
+        let mut y = fma(rise, 2.0, s.f(0x10));
+        if !(one > phase) {
+            phase += -1.0;
+            ends |= bit;
+        }
+        y *= first.f(0);
+        for (h, by) in [first.f(8), s.f(0x30)].into_iter().enumerate() {
+            let back = whole(times[h]);
+            let part = times[h] - back as f32;
+            let wrap = |at: i32| if at < 0 { at.wrapping_add(LEN as i32) } else { at };
+            let at = place.wrapping_sub(back);
+            let (at, before) = (wrap(at), wrap(at.wrapping_sub(1)));
+            let get = |at: i32| Some(f32::from(held.get(usize::try_from(at).ok()?)?.cast_signed()));
+            let v = fma(get(at)?, 1.0 - part, get(before)? * part);
+            y = fma(v / unit, by, y);
+        }
+        last = if y > one {
+            one
+        } else if -1.0 > y {
+            s.f(0x10)
+        } else {
+            y
+        };
+        let mut z = fma(last, k.f(0), low);
+        low = fma(z, k.f(4), low);
+        place = if place.wrapping_add(1) >= LEN as i32 { 0 } else { place.wrapping_add(1) };
+        let to = usize::try_from(place).ok()?;
+        written[i] = (to, whole(z * k.f(8) * unit) as u8);
+        held[to] = written[i].1;
+        z = (z + noise) * gain * k.f(0x10);
+        bit <<= 1;
+        out[2 * i] = z;
+        out[2 * i + 1] = z;
+        noise *= fade;
+        gain = fma(goal - gain, k.f(0x14), gain);
+        f[14] = z;
+    }
+    for (at, v) in &written[..count] {
+        ram.store(tape.wrapping_add(*at as u32), &[*v]);
+    }
+    s.put(4, last);
+    s.put(0x20, noise);
+    s.store(ram);
+    ram.store_floats(cpu.r[12], &out[..2 * count]);
+    ram.store(cpu.r[10], &place.to_le_bytes());
+    ram.store(cpu.r[8], &low.to_le_bytes());
+    (f[13], f[15]) = (gain, phase);
+    put_regs(cpu, bank, &f);
+    cpu.r[11] = 0;
+    cpu.r[12] = cpu.r[12].wrapping_add(8 * count as u32);
+    cpu.r[13] = ends;
+    cpu.r[14] = bit;
+    Some(Done { pc: 0x8950_7af4, steps: 265 * count as u64 })
+}
+
+/// A delay line that is added to the sound, from one delay to another, one channel on both sides, in place.
+fn short_line(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let size = usize::try_from(cpu.r[6].cast_signed()).ok()?;
+    let last = usize::try_from(cpu.r[10].cast_signed()).ok()?;
+    let delays = [cpu.r[13] as usize, cpu.r[14] as usize];
+    if cpu.r[9] as usize != STEP || size <= STEP || last >= size || delays.iter().any(|d| *d + 1 >= size) {
+        return None;
+    }
+    let first = if last + 1 >= size { 0 } else { last + 1 };
+    let mut old = [[[0f32; STEP]; 2]; 2];
+    for (old, d) in old.iter_mut().zip(delays) {
+        *old = [past(ram, cpu.r[11], size, first, d, STEP)?, past(ram, cpu.r[11], size, first, d + 1, STEP)?];
+    }
+    let mut frames = Part::<{ STEP * 8 }>::load(ram, cpu.r[7])?;
+    let mut new = [0f32; STEP];
+    let bank = banks(cpu)[0];
+    let mut f = regs(cpu, bank);
+    // Every four samples was meant, but the OS does it once.
+    f[4] += f[5];
+    for i in 0..STEP {
+        let x = frames.f(8 * i) - f[12];
+        f[12] = fma(x, f[13], f[12]);
+        let tap = |k: usize| {
+            let a = ago(&old[k][0], &new, delays[k], i) * (1.0 - f[6]);
+            a + ago(&old[k][1], &new, delays[k] + 1, i) * f[6]
+        };
+        let y = (tap(0) * (1.0 - f[8]) + tap(1) * f[8]) * f[4] + x;
+        new[i] = x;
+        frames.put(8 * i, y);
+        frames.put(8 * i + 4, y);
+        f[8] += f[11];
+        if f[8] > 1.0 {
+            f[8] = 1.0;
+            f[9] = f[10];
+            f[6] = f[7];
+        }
+    }
+    put_line(ram, cpu.r[11], size, first, &new);
+    frames.store(ram);
+    put_regs(cpu, bank, &f);
+    cpu.r[0] = 0;
+    cpu.r[7] = cpu.r[7].wrapping_add(8 * STEP as u32);
+    cpu.r[9] = 0;
+    cpu.r[10] = ((first + STEP - 1) % size) as u32;
+    Some(Done { pc: 0x894f_a9ca, steps: 2150 })
+}
+
+/// A frequency shifter: the sound and the same a quarter of a turn on, from a filter of 32 weights at every other
+/// sample, each times a sine. The shift glides every four samples.
+fn shifter(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    const TAPS: usize = 32;
+    /// Samples before the first that the filter sees.
+    const PAST: usize = 2 * TAPS - 2;
+    let size = usize::try_from(cpu.r[13].cast_signed()).ok()?;
+    let last = usize::try_from(cpu.r[12].cast_signed()).ok()?;
+    if cpu.r[8] as usize != STEP || cpu.r[10] != 0 || size < PAST + STEP || last >= size {
+        return None;
+    }
+    let line = Part::<4>::load(ram, cpu.r[4].wrapping_add(8))?.i(0).cast_unsigned();
+    let consts = Part::<8>::load(ram, cpu.r[14].wrapping_add(8))?;
+    let weights: [f32; TAPS] = Part::<{ 4 * TAPS }>::load(ram, consts.i(0).cast_unsigned())?.floats(0);
+    let turn = consts.f(4);
+    let sine = Part::<{ 4 * 130 }>::load(ram, cpu.r[1])?;
+    let mut frames = Part::<{ STEP * 8 }>::load(ram, cpu.r[7])?;
+    let first = if last + 1 >= size { 0 } else { last + 1 };
+    // The past, then the step.
+    let mut x = [0f32; PAST + STEP];
+    let from = (first + size - PAST) % size;
+    let (a, b) = x.split_at_mut(PAST.min(size - from));
+    for (at, part) in [(from, a), (0, b)] {
+        let n = part.len().min(PAST);
+        let mut bytes = [0u8; 4 * PAST];
+        ram.load_some(line.wrapping_add(4 * at as u32), &mut bytes[..4 * n])?;
+        for (x, b) in part[..n].iter_mut().zip(bytes.as_chunks::<4>().0) {
+            *x = f32::from_le_bytes(*b);
+        }
+    }
+    let known = PAST.min(size - from);
+    if known < PAST {
+        x[PAST..].fill(0.0);
+    }
+    for i in 0..STEP {
+        x[PAST + i] = frames.f(8 * i);
+    }
+    let bank = banks(cpu)[0];
+    let mut f = regs(cpu, bank);
+    let (mut speed, mut side) = (0.0, 0.0);
+    for i in 0..STEP {
+        if i % 4 == 0 {
+            f[1] += f[4];
+            f[2] += f[12];
+            (speed, side) = if 0.0 > f[1] { (-f[1], 1.0) } else { (f[1], -1.0) };
+        }
+        let at = |back: usize| x[PAST + i - back];
+        // The weights of samples that came later in the group are added last, as the OS does it.
+        let late = i % 4 / 2;
+        let odd = i % 4 % 2;
+        let skip = late + odd;
+        let mut turned = 0.0;
+        for k in skip..TAPS {
+            turned = fma(weights[k], at(2 * k), turned);
+        }
+        for k in (0..skip).rev() {
+            turned = fma(weights[k], at(2 * k), turned);
+        }
+        let straight = at(TAPS - 1);
+        f[8] += speed;
+        if f[8] > 1.0 {
+            f[8] -= 1.0;
+        }
+        let place = f[8] * turn;
+        let n = whole(place);
+        let part = place - n as f32;
+        let read = |n: i32| {
+            let n = usize::try_from(n).ok().filter(|n| *n < 129)?;
+            Some(fma(part, sine.f(4 * n + 4), (1.0 - part) * sine.f(4 * n)))
+        };
+        let across = read(n)?;
+        let along = read(if n + 32 > 127 { n + 32 - 128 } else { n + 32 })?;
+        let wet = fma(side, straight * along, turned * (2.0 * across)) * f[2];
+        let y = (1.0 - f[2]) * x[PAST + i] + wet;
+        frames.put(8 * i, y);
+        frames.put(8 * i + 4, y);
+    }
+    (f[5], f[6]) = (speed, side);
+    let new: [f32; STEP] = std::array::from_fn(|i| x[PAST + i]);
+    put_line(ram, line, size, first, &new);
+    frames.store(ram);
+    put_regs(cpu, bank, &f);
+    let end = (first + STEP - 1) % size;
+    cpu.r[7] = cpu.r[7].wrapping_add(8 * (STEP as u32 - 1));
+    cpu.r[10] = STEP as u32;
+    cpu.r[11] = 4 * ((end + size - (TAPS - 1)) % size) as u32;
+    cpu.r[12] = end as u32;
+    Some(Done { pc: 0x894f_de56, steps: 6200 })
+}
+
+/// Within -`top` and what the phase allows.
+#[inline(always)]
+fn between(x: f32, most: f32, least: f32) -> f32 {
+    if x > most {
+        most
+    } else if least > x {
+        least
+    } else {
+        x
+    }
+}
+
+/// Two oscillators with a movable shape. The bank in use holds the phases and shapes; the other one how far those
+/// go each sample, and the gain. `r1` the bit of the sample, `r6` those at which the phases start anew, `r0` gets
+/// those at which the first one ends.
+fn pulse(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let count = cpu.r[2] as usize;
+    if count == 0 || count > STEP {
+        return None;
+    }
+    let bias = Part::<4>::load(ram, cpu.r[7])?.f(0);
+    let [bank, other] = banks(cpu);
+    let (mut f, mut g) = (regs(cpu, bank), regs(cpu, other));
+    let (top, low, slow) = (f[3], f[4], f[5]);
+    let mut out = [0f32; 2 * STEP];
+    let turn = |mut x: f32| {
+        if top > x {
+            if low > x {
+                x += top;
+            }
+        } else {
+            x -= top;
+        }
+        (x + x - top).abs() - top
+    };
+    let mut both = 0.0;
+    for i in 0..count {
+        if cpu.r[6] & cpu.r[1] != 0 {
+            f[7] = 0.0;
+            f[9] = 0.0;
+        }
+        let x = bias * f[8] + f[7];
+        let a = (turn(x + x) + f[8]) * f[11];
+        let a = between(a, f[7] + f[7] - top, -top);
+        f[7] += f[6];
+        let y = bias * f[10] + f[9];
+        if !(top > f[7]) {
+            cpu.r[0] |= cpu.r[1];
+            f[7] -= top;
+        }
+        let b = (turn(y + y) + f[10]) * f[12];
+        let b = between(b, f[9] + f[9] - top, -top);
+        f[9] += f[14];
+        both = a + b * f[13];
+        if !(top > f[9]) {
+            f[9] -= top;
+        }
+        f[8] = f[8] * slow + f[15];
+        let y = (both + g[1]) * g[6];
+        out[2 * i] = y;
+        out[2 * i + 1] = y;
+        g[14] = y;
+        g[1] *= g[0];
+        g[6] = g[6] * g[8] + g[7];
+        f[10] = f[10] * g[15] + g[2];
+        f[11] = f[11] * g[15] + g[4];
+        f[12] = f[12] * g[15] + g[5];
+        f[13] = f[13] * g[15] + g[3];
+        cpu.r[1] <<= 1;
+    }
+    g[10..14].copy_from_slice(&f[10..14]);
+    put_regs(cpu, bank, &f);
+    put_regs(cpu, other, &g);
+    cpu.fpul = both.to_bits();
+    ram.store_floats(cpu.r[4], &out[..2 * count]);
+    cpu.r[2] = 0;
+    cpu.r[4] = cpu.r[4].wrapping_add(8 * count as u32);
+    Some(Done { pc: 0x8950_8194, steps: 118 * count as u64 })
+}
+
+/// Two bent triangles, each times a curve of its phase. The registers as in [`pulse`].
+fn bent(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let count = cpu.r[2] as usize;
+    if count == 0 || count > STEP {
+        return None;
+    }
+    let ks: [u32; 4] = std::array::from_fn(|i| cpu.r[8 + i]);
+    let mut k = [0f32; 4];
+    for (k, at) in k.iter_mut().zip(ks) {
+        *k = Part::<4>::load(ram, at)?.f(0);
+    }
+    let [one, least, two, start] = k;
+    let way = Part::<12>::load(ram, cpu.r[7])?;
+    let [bank, other] = banks(cpu);
+    let (mut f, mut g) = (regs(cpu, bank), regs(cpu, other));
+    let mut out = [0f32; 2 * STEP];
+    let bow = |x: f32| x * (two - x.abs());
+    let mut both = 0.0;
+    for i in 0..count {
+        if cpu.r[6] & cpu.r[1] != 0 {
+            f[3] = 0.0;
+            f[4] = 0.0;
+            f[7] = start;
+            f[8] = start;
+        }
+        let voice = |phase: f32, shape: f32, steep: f32| between((shape - (phase + phase - one).abs()) * steep, one, least);
+        let wrapped = |x: f32, step: f32| {
+            let x = x - step - step;
+            if x > least { x } else { x + two }
+        };
+        let curve = |x: f32, with: f32| {
+            let x = x.abs();
+            x + x + with
+        };
+        let a = bow(voice(f[3], f[12], f[14]));
+        f[7] = wrapped(f[7], f[5]);
+        let a = a * bow(curve(f[7], -one));
+        let phase = f[4];
+        f[3] += f[5];
+        if !(one > f[3]) {
+            f[3] -= one;
+            cpu.r[0] |= cpu.r[1];
+        }
+        let b = bow(voice(phase, f[13], f[15])) * f[11];
+        f[8] = wrapped(f[8], f[6]);
+        f[4] += f[6];
+        let c = curve(f[8], least);
+        g[10] = b;
+        let b = b * ((two - c.abs()) * c);
+        g[11] = f[11];
+        g[12..16].copy_from_slice(&f[12..16]);
+        both = -(a + b);
+        if !(one > f[4]) {
+            f[4] -= one;
+        }
+        let y = (both + g[1]) * g[2];
+        out[2 * i] = y;
+        out[2 * i + 1] = y;
+        g[6] = y;
+        g[1] *= g[0];
+        g[2] = g[2] * g[4] + g[3];
+        g[11] = g[11] * g[5] + g[7];
+        g[12] = g[12] * g[5] + g[8];
+        g[13] = g[13] * g[5] + g[9];
+        g[14] = g[14] * g[5] + way.f(0);
+        g[10] = way.f(8);
+        g[15] = g[15] * g[5] + g[10];
+        f[10..16].copy_from_slice(&g[10..16]);
+        cpu.r[1] <<= 1;
+    }
+    put_regs(cpu, bank, &f);
+    put_regs(cpu, other, &g);
+    cpu.fpul = both.to_bits();
+    ram.store_floats(cpu.r[4], &out[..2 * count]);
+    cpu.r[2] = 0;
+    cpu.r[4] = cpu.r[4].wrapping_add(8 * count as u32);
+    Some(Done { pc: 0x8950_84de, steps: 140 * count as u64 })
+}
+
+/// The filter of four poles, each `KIND` with another sum of them as its output: one channel on both sides, in
+/// place. Cutoff and resonance glide every four samples.
+fn svf<const KIND: usize>(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    if cpu.r[1] as usize != STEP || cpu.r[6] != 0 || cpu.r[0] != 4 {
+        return None;
+    }
+    let mut frames = Part::<{ STEP * 8 }>::load(ram, cpu.r[5])?;
+    let bank = banks(cpu)[0];
+    let mut f = regs(cpu, bank);
+    for i in 0..STEP {
+        if i % 4 == 0 {
+            f[1] += f[4];
+            f[2] += f[5];
+        }
+        let (damp, cut) = (f[1], f[2]);
+        f[12] = fma(f[11], cut, f[12]);
+        let high = fma(f[11], damp, -frames.f(8 * i) * damp - f[12]);
+        f[11] = fma(cut, high, f[11]);
+        f[10] = fma(cut, f[13], f[10]);
+        let from = match KIND {
+            0 => f[12] - f[10],
+            1 => f[11] - f[10],
+            2 => high - f[10],
+            3 => high + f[11] - f[10],
+            _ => high - f[11] - f[10],
+        };
+        let second = fma(damp, f[13], from);
+        f[13] = fma(second, cut, f[13]);
+        let y = match KIND {
+            0 => f[10],
+            1 => f[13],
+            2 => second,
+            3 => second + f[10],
+            _ => second - f[10],
+        };
+        frames.put(8 * i, y);
+        frames.put(8 * i + 4, y);
+    }
+    frames.store(ram);
+    put_regs(cpu, bank, &f);
+    cpu.r[5] = cpu.r[5].wrapping_add(8 * STEP as u32);
+    cpu.r[6] = STEP as u32;
+    Some(Done { pc: [0x8950_210a, 0x8950_21e2, 0x8950_22b2, 0x8950_2392, 0x8950_2472][KIND], steps: 700 })
+}
+
+/// The one of two poles.
+fn svf_two(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    if cpu.r[1] as usize != STEP || cpu.r[6] != 0 || cpu.r[0] != 4 {
+        return None;
+    }
+    let mut frames = Part::<{ STEP * 8 }>::load(ram, cpu.r[5])?;
+    let bank = banks(cpu)[0];
+    let mut f = regs(cpu, bank);
+    for i in 0..STEP {
+        if i % 4 == 0 {
+            f[1] += f[4];
+            f[2] += f[5];
+        }
+        f[12] = fma(f[11], f[2], f[12]);
+        let high = fma(f[11], f[1], frames.f(8 * i) * f[13] - f[12]);
+        f[11] = fma(high, f[2], f[11]);
+        frames.put(8 * i, f[12]);
+        frames.put(8 * i + 4, f[12]);
+    }
+    frames.store(ram);
+    put_regs(cpu, bank, &f);
+    cpu.r[5] = cpu.r[5].wrapping_add(8 * STEP as u32);
+    cpu.r[6] = STEP as u32;
+    Some(Done { pc: 0x8950_250c, steps: 380 })
+}
+
+/// A compressor that hears the sound before it comes: one channel on both sides, in place.
+fn gate(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let size = usize::try_from(cpu.r[11].cast_signed()).ok()?;
+    let last = usize::try_from(cpu.r[13].cast_signed()).ok()?;
+    let delay = cpu.r[10] as usize;
+    if cpu.r[8] as usize != STEP || cpu.r[9] != 0 || size < STEP || last >= size || delay >= size {
+        return None;
+    }
+    let line = Part::<4>::load(ram, cpu.r[4].wrapping_add(8))?.i(0).cast_unsigned();
+    let first = if last + 1 >= size { 0 } else { last + 1 };
+    let old = past(ram, line, size, first, delay, STEP)?;
+    let mut frames = Part::<{ STEP * 8 }>::load(ram, cpu.r[7])?;
+    let new: [f32; STEP] = std::array::from_fn(|i| frames.f(8 * i));
+    let bank = banks(cpu)[0];
+    let mut f = regs(cpu, bank);
+    for i in 0..STEP {
+        let y = if i >= delay { new[i - delay] } else { old[i] };
+        f[12] = fma(f[10] - f[12], f[5], f[12]);
+        f[11] = if new[i].abs() > f[11] { f[11] * f[4] + f[6] } else { f[11] * f[7] };
+        f[10] = (f[9] / (f[11] + f[8]) * f[1] - f[1] + 1.0) * f[2];
+        frames.put(8 * i, f[12] * y);
+        frames.put(8 * i + 4, f[12] * y);
+    }
+    put_line(ram, line, size, first, &new);
+    frames.store(ram);
+    put_regs(cpu, bank, &f);
+    cpu.r[7] = cpu.r[7].wrapping_add(8 * (STEP as u32 - 1));
+    cpu.r[9] = STEP as u32;
+    cpu.r[13] = ((first + STEP - 1) % size) as u32;
+    Some(Done { pc: 0x894f_ad96, steps: 1320 })
+}
+
+/// A short delay that another sound moves, with the sound itself, each with a gain on its way.
+fn moving_delay(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    const LEN: usize = 0x1f0;
+    if cpu.r[1] as usize != LEN || cpu.r[2] as usize != STEP || cpu.r[3] as usize >= LEN {
+        return None;
+    }
+    let mut line = Part::<{ 4 * LEN }>::load(ram, cpu.r[10])?;
+    let sound = Part::<{ STEP * 8 }>::load(ram, cpu.r[5])?;
+    let by = Part::<{ STEP * 8 }>::load(ram, cpu.r[6])?;
+    let first = (cpu.r[3] as usize + 1) % LEN;
+    let bank = banks(cpu)[0];
+    let mut f = regs(cpu, bank);
+    let mut out = [0f32; 2 * STEP];
+    let mut new = [0f32; STEP];
+    let mut places = [0; 2];
+    for i in 0..STEP {
+        let at = (first + i) % LEN;
+        let x = sound.f(8 * i);
+        new[i] = x;
+        line.put(4 * at, x);
+        let back = (by.f(8 * i) + f[11]) * f[4] * f[12];
+        let n = whole(back);
+        let part = back - n as f32;
+        let from = (at as i32).wrapping_sub(n);
+        places = [from, from.wrapping_sub(1)].map(|p| if p < 0 { p.wrapping_add(LEN as i32) } else { p });
+        let get = |p: i32| usize::try_from(p).ok().filter(|p| *p < LEN).map(|p| line.f(4 * p));
+        let y = get(places[1])? * part + get(places[0])? * (1.0 - part);
+        let y = (y + x * f[5]) * f[6];
+        out[2 * i] = y;
+        out[2 * i + 1] = y;
+        for k in 0..3 {
+            f[4 + k] += f[1 + k];
+        }
+    }
+    put_line(ram, cpu.r[10], LEN, first, &new);
+    ram.store_floats(cpu.r[7], &out);
+    put_regs(cpu, bank, &f);
+    cpu.r[2] = 0;
+    cpu.r[3] = ((first + STEP - 1) % LEN) as u32;
+    for r in 5..8 {
+        cpu.r[r] = cpu.r[r].wrapping_add(8 * STEP as u32);
+    }
+    cpu.r[8] = places[0].cast_unsigned();
+    cpu.r[9] = places[1].cast_unsigned();
+    Some(Done { pc: 0x8952_7c2a, steps: 1600 })
+}
+
+/// A stereo sound with two gains, one that glides to its target and one that goes by steps.
+fn swell(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    if cpu.r[1] != 8 {
+        return None;
+    }
+    let sound = Part::<{ STEP * 8 }>::load(ram, cpu.r[13])?;
+    let bank = banks(cpu)[0];
+    let mut f = regs(cpu, bank);
+    let mut out = [0f32; 2 * STEP];
+    for i in 0..STEP {
+        f[14] += f[15];
+        let by = f[7] * f[14];
+        out[2 * i] = sound.f(8 * i) * by;
+        out[2 * i + 1] = sound.f(8 * i + 4) * by;
+        if i % 4 == 3 {
+            f[7] = fma(f[2] - f[7], f[3], f[7]);
+        }
+    }
+    ram.store_floats(cpu.r[11], &out);
+    put_regs(cpu, bank, &f);
+    cpu.r[1] = 0;
+    cpu.r[11] = cpu.r[11].wrapping_add(8 * STEP as u32);
+    cpu.r[13] = cpu.r[13].wrapping_add(8 * STEP as u32);
+    Some(Done { pc: 0x8952_7b50, steps: 400 })
+}
+
+/// Three poles in a row and the feedback, then two more: `c` the weights of the first part, `d` those of the second,
+/// with their gain in the third place. `s` and `t` what they remember.
+#[inline(always)]
+fn five_poles(x: f32, c: &[f32; 4], d: &[f32; 4], s: &mut [f32; 4], t: &mut [f32; 4]) -> f32 {
+    let a = dot(*c, [0.0, s[0], s[1], x - c[0] * s[3]]);
+    let b = dot(*c, [0.0, s[1], s[2], a]);
+    let e = dot(*c, [0.0, s[2], s[3], b]);
+    let back = e * c[0];
+    let sum = back + e;
+    *s = [x - back, a, b, e];
+    let pair = [d[0], -d[0], 0.0, d[3]];
+    let p = dot(pair, [sum, t[0], d[2], t[1]]);
+    // What stands third is not used by the weights.
+    let q = dot(pair, [p, t[2], 0.0, t[3]]);
+    *t = [sum, p, p, q];
+    q * d[2]
+}
+
+/// The filter that is modelled on a ladder: one channel on both sides, in place.
+fn ladder(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    if cpu.r[1] != 16 {
+        return None;
+    }
+    let mut frames = Part::<{ STEP * 8 }>::load(ram, cpu.r[7])?;
+    let [near, far] = banks(cpu);
+    let (mut n, mut p) = (regs(cpu, near), regs(cpu, far));
+    let (mut c, mut d) = ([p[4], p[5], p[6], p[7]], [n[4], n[5], n[2], n[7]]);
+    let mut s = [p[1], p[2], p[8], p[9]];
+    let mut t = [n[1], n[3], n[9], n[11]];
+    for i in 0..STEP {
+        let y = five_poles(frames.f(8 * i), &c, &d, &mut s, &mut t);
+        frames.put(8 * i, y);
+        frames.put(8 * i + 4, y);
+        for k in 0..4 {
+            c[k] = c[k] * p[15] + p[[14, 12, 13, 11][k]];
+        }
+        d[0] = d[0] * n[15] + n[12];
+        d[3] = d[3] * n[15] + n[13];
+        d[2] = d[2] * n[15] + n[14];
+    }
+    frames.store(ram);
+    p[4..8].copy_from_slice(&c);
+    (p[1], p[2], p[8], p[9]) = (s[0], s[1], s[2], s[3]);
+    (n[4], n[2], n[7]) = (d[0], d[2], d[3]);
+    (n[1], n[3], n[9], n[11]) = (t[0], t[1], t[2], t[3]);
+    put_regs(cpu, near, &n);
+    put_regs(cpu, far, &p);
+    cpu.r[1] = 0;
+    cpu.r[7] = cpu.r[7].wrapping_add(8 * STEP as u32);
+    Some(Done { pc: 0x8950_1a6a, steps: 1740 })
+}
+
+/// The same for two channels, which have the weights in common.
+fn ladder_stereo(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    if cpu.r[1] as usize != STEP {
+        return None;
+    }
+    let mut frames = Part::<{ STEP * 8 }>::load(ram, cpu.r[7])?;
+    let places = [cpu.r[6], cpu.r[3], cpu.r[2], cpu.r[5]];
+    let mut past = [[0f32; 4]; 4];
+    for (past, at) in past.iter_mut().zip(places) {
+        *past = Part::<16>::load(ram, at)?.floats(0);
+    }
+    let [near, far] = banks(cpu);
+    let (mut n, mut p) = (regs(cpu, near), regs(cpu, far));
+    let (mut c, mut d) = ([p[4], p[5], p[6], p[7]], [n[4], n[5], n[2], n[7]]);
+    let [s0, s1, t0, t1] = &mut past;
+    for i in 0..STEP {
+        let y = five_poles(frames.f(8 * i), &c, &d, s0, t0);
+        frames.put(8 * i, y);
+        let y = five_poles(frames.f(8 * i + 4), &c, &d, s1, t1);
+        frames.put(8 * i + 4, y);
+        for k in 0..4 {
+            c[k] = c[k] * p[15] + p[[14, 12, 13, 11][k]];
+        }
+        d[0] = d[0] * n[15] + n[12];
+        d[3] = d[3] * n[15] + n[13];
+        d[2] = d[2] * n[15] + n[14];
+    }
+    frames.store(ram);
+    for (past, at) in past.iter().zip(places) {
+        ram.store_floats(at, past);
+    }
+    p[4..8].copy_from_slice(&c);
+    (n[4], n[2], n[7]) = (d[0], d[2], d[3]);
+    put_regs(cpu, near, &n);
+    put_regs(cpu, far, &p);
+    cpu.r[1] = 0;
+    cpu.r[7] = cpu.r[7].wrapping_add(8 * STEP as u32);
+    Some(Done { pc: 0x8950_1bca, steps: 3750 })
+}
+
+/// A curve from a table and a filter of two poles behind it: one channel on both sides, in place.
+fn shaper(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    if cpu.r[12] as usize != STEP || cpu.r[6] != 0 {
+        return None;
+    }
+    let way = Part::<8>::load(ram, cpu.r[15].wrapping_add(0xc))?;
+    let k = Part::<0x1c>::load(ram, cpu.r[13])?;
+    let table = Part::<{ 4 * 128 }>::load(ram, cpu.r[14])?;
+    let mut frames = Part::<{ STEP * 8 }>::load(ram, cpu.r[7])?;
+    let bank = banks(cpu)[0];
+    let mut f = regs(cpu, bank);
+    let mut n = 0;
+    for i in 0..STEP {
+        if i % 4 == 0 {
+            f[1] += way.f(0);
+            f[2] += way.f(4);
+        }
+        let x = fma(frames.f(8 * i) * f[4], k.f(0x14), k.f(0x14));
+        n = whole(x);
+        let part = x - n as f32;
+        let bent = if n >= 127 {
+            table.f(4 * 127)
+        } else if n < 0 {
+            table.f(0)
+        } else {
+            let at = 4 * n as usize;
+            fma(1.0 - part, table.f(at), table.f(at + 4) * part)
+        };
+        let y = ((k.f(0x18) * x - 1.0) * (1.0 - f[1]) + bent * f[1]) * f[5];
+        f[7] = fma(f[2], f[6], f[7]);
+        f[6] = fma(f[2], y - f[6] - f[7], f[6]);
+        let y = f[7] - f[8];
+        f[8] = fma(k.f(8), y, f[8]);
+        frames.put(8 * i, y * f[12]);
+        frames.put(8 * i + 4, y * f[12]);
+    }
+    frames.store(ram);
+    put_regs(cpu, bank, &f);
+    cpu.r[6] = STEP as u32;
+    cpu.r[7] = cpu.r[7].wrapping_add(8 * (STEP as u32 - 1));
+    cpu.r[8] = n.cast_unsigned();
+    Some(Done { pc: 0x8950_3ed2, steps: 1900 })
+}
+
+/// The widest picture row that is copied here.
+const ROW: usize = 1024;
+
+/// Whether two areas of memory have a byte in common.
+fn overlap(a: u32, an: usize, b: u32, bn: usize) -> bool {
+    let (a, b) = (u64::from(a & 0x1fff_ffff), u64::from(b & 0x1fff_ffff));
+    a < b + bn as u64 && b < a + an as u64
+}
+
+/// The screen: copies a picture, but for the pixels of the color that stands for none.
+fn picture(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    const NONE: u8 = 0x7c;
+    let own = Part::<0x10>::load(ram, cpu.r[15].wrapping_add(0x34))?;
+    let (to_next, from, from_next) = (own.i(0).cast_unsigned(), own.i(4).cast_unsigned(), own.i(8).cast_unsigned());
+    let eights = own.i(12);
+    let (all, wide) = (cpu.r[13].cast_signed(), cpu.r[7] as usize);
+    if all <= 0 || wide > ROW || eights <= 0 || eights as usize != wide / 8 {
+        return None;
+    }
+    // Not too long at a time, for the interrupts.
+    let rows = all.min((4096 / wide).max(1) as i32);
+    let (mut to, mut row) = (cpu.r[12], cpu.r[11]);
+    // All rows are looked at first: nothing may be done if one of them is not in the memory or on top of another.
+    let (mut a, mut b) = ([0u8; ROW], [0u8; ROW]);
+    for i in 0..rows.cast_unsigned() {
+        let (s, d) = (from.wrapping_add(row).wrapping_add(from_next.wrapping_mul(i)), to.wrapping_add(to_next.wrapping_mul(i)));
+        ram.load_some(s, &mut a[..1])?;
+        ram.load_some(s.wrapping_add(wide as u32 - 1), &mut a[..1])?;
+        ram.load_some(d, &mut a[..1])?;
+        ram.load_some(d.wrapping_add(wide as u32 - 1), &mut a[..1])?;
+        if overlap(s, wide, d, wide) {
+            return None;
+        }
+    }
+    for _ in 0..rows {
+        ram.load_some(from.wrapping_add(row), &mut a[..wide])?;
+        ram.load_some(to, &mut b[..wide])?;
+        for (b, a) in b[..wide].iter_mut().zip(&a[..wide]) {
+            *b = if *a == NONE { *b } else { *a };
+        }
+        ram.store_some(to, &b[..wide]);
+        to = to.wrapping_add(to_next);
+        row = row.wrapping_add(from_next);
+    }
+    (cpu.r[12], cpu.r[11], cpu.r[13], cpu.r[14]) = (to, row, (all - rows).cast_unsigned(), 0);
+    Some(Done { pc: if rows == all { 0x8931_eb8a } else { 0x8931_ea84 }, steps: rows as u64 * (6 * wide as u64 + 25) })
+}
+
+/// The picture on its way from memory to the display's own, 32 bytes at a time. `r1` from where, `r6` to where, `r7`
+/// how many times more.
+fn to_display(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    const TIMES: u32 = 64;
+    let left = cpu.r[7].cast_signed();
+    if left <= 0 {
+        return None;
+    }
+    let times = left.cast_unsigned().min(TIMES);
+    let len = 32 * times as usize;
+    let mut bytes = [0u8; 32 * TIMES as usize];
+    if !ram.shows(cpu.r[6], len) {
+        return None;
+    }
+    ram.load_some(cpu.r[1], &mut bytes[..len])?;
+    ram.show(cpu.r[6], &bytes[..len]);
+    cpu.r[1] = cpu.r[1].wrapping_add(len as u32);
+    cpu.r[6] = cpu.r[6].wrapping_add(len as u32);
+    cpu.r[7] -= times;
+    let pc = if cpu.r[7] == 0 { 0x8802_86c0 } else { cpu.pc };
+    Some(Done { pc, steps: 27 * u64::from(times) })
+}
+
+/// The screen: a letter from its bits, `ink` and `paper` whether set and clear bits have a color.
+fn letter(
+    ram: &mut impl Ram, frame: u32, [mut to, mut from]: [u32; 2], [to_next, from_next]: [u32; 2], rows: i32, ink: bool, paper: bool,
+) -> Option<(u64, usize)> {
+    let own = Part::<0x4c>::load(ram, frame)?;
+    let wide = own.i(0x48);
+    if !(1..=256).contains(&wide) || !(1..=4096 / wide).contains(&rows) {
+        return None;
+    }
+    let (wide, bytes) = (wide as usize, (wide as usize).div_ceil(8));
+    let colors = [own.bytes[4], own.bytes[0]];
+    let shown = [paper, ink];
+    let (mut a, mut b) = ([0u8; 32], [0u8; 256]);
+    for i in 0..rows.cast_unsigned() {
+        let (s, d) = (from.wrapping_add(from_next.wrapping_mul(i)), to.wrapping_add(to_next.wrapping_mul(i)));
+        ram.load_some(s, &mut a[..bytes])?;
+        ram.load_some(d, &mut b[..wide])?;
+        if overlap(s, bytes, d, wide) || overlap(frame, 0x100, d, wide) {
+            return None;
+        }
+    }
+    let mut used = [false; 2];
+    for _ in 0..rows {
+        ram.load_some(from, &mut a[..bytes])?;
+        ram.load_some(to, &mut b[..wide])?;
+        for (x, b) in b[..wide].iter_mut().enumerate() {
+            let bit = usize::from(a[x / 8] >> (7 - x % 8) & 1);
+            if shown[bit] {
+                *b = colors[bit];
+                used[bit] = true;
+            }
+        }
+        ram.store_some(to, &b[..wide]);
+        to = to.wrapping_add(to_next);
+        from = from.wrapping_add(from_next);
+    }
+    // Where the OS puts the color on its way.
+    if used[1] {
+        ram.store_some(frame.wrapping_add(0x18), &own.bytes[..4]);
+    }
+    if used[0] {
+        ram.store_some(frame.wrapping_add(0x20), &own.bytes[4..8]);
+    }
+    let last = usize::from(a[(wide - 1) / 8] >> (7 - (wide - 1) % 8) & 1);
+    Some((rows as u64 * (18 * wide as u64 + 28), last))
+}
+
+/// A letter with both colors.
+fn letter_on_paper(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let frame = cpu.r[15];
+    let own = Part::<0x68>::load(ram, frame)?;
+    // The first bit of a byte; and the width once more.
+    if own.bytes[0x2c] != 0x80 || own.i(0x64) != own.i(0x48) - 1 {
+        return None;
+    }
+    let rows = own.i(0x54);
+    let (to, from, next) = (own.i(0x58).cast_unsigned(), own.i(0x50).cast_unsigned(), [cpu.r[1], own.i(0x4c).cast_unsigned()]);
+    let (steps, last) = letter(ram, frame, [to, from], next, rows, true, true)?;
+    let n = rows.cast_unsigned();
+    ram.store(frame.wrapping_add(0x38), &cpu.r[12].wrapping_add(n).to_le_bytes());
+    let mut left = [0; 12];
+    for (left, v) in left.as_chunks_mut::<4>().0.iter_mut().zip([from.wrapping_add(next[1].wrapping_mul(n)), u32::MAX, to.wrapping_add(next[0].wrapping_mul(n))]) {
+        *left = v.to_le_bytes();
+    }
+    ram.store(frame.wrapping_add(0x50), &left);
+    // Here the last pixel's color is in both places.
+    let color = if last == 1 { &own.bytes[..4] } else { &own.bytes[4..8] };
+    ram.store_some(frame.wrapping_add(0x18), color);
+    ram.store_some(frame.wrapping_add(0x20), color);
+    Some(Done { pc: 0x8931_e358, steps })
+}
+
+/// A letter of which one color, or both, may be clear.
+fn letter_alone(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let own = Part::<0x88>::load(ram, cpu.r[15])?;
+    if own.i(0x84) != own.i(0x48) - 1 {
+        return None;
+    }
+    let next = [own.i(0x40).cast_unsigned(), own.i(0x4c).cast_unsigned()];
+    let rows = cpu.r[8].cast_signed();
+    let (steps, _) = letter(ram, cpu.r[15], [cpu.r[9], cpu.r[10]], next, rows, own.i(0x80) != 0, own.i(0x78) != 0)?;
+    Some(Done { pc: 0x8931_e358, steps })
+}
+
+/// A patch's setting `id`: some bits of the patch at `patch`, as the table of all settings says.
+#[inline]
+fn setting(ram: &mut impl Ram, patch: u32, id: u32) -> Option<i32> {
+    let e = Part::<12>::load(ram, 0x897a_167c_u32.wrapping_add((id as i16 as i32 * 12).cast_unsigned()))?;
+    let h = |at: usize| u32::from(u16::from_le_bytes([e.bytes[at], e.bytes[at + 1]]));
+    let bits = u32::from(e.bytes[2].cast_signed().unsigned_abs());
+    let total = bits + u32::from(e.bytes[3]);
+    if !(1..=16).contains(&bits) || total > 32 {
+        return None;
+    }
+    let mut raw = [0u8; 4];
+    let n = total.div_ceil(8);
+    ram.load_some(patch.wrapping_add(h(0)), &mut raw[..n as usize])?;
+    let v = (u32::from_be_bytes(raw) >> (32 - total)) & ((1 << bits) - 1);
+    let (default, least, most) = (h(6), h(8), h(10));
+    let v = if least != most && (v < least || v > most) { default } else { v };
+    Some(v.wrapping_sub(h(4)).cast_signed())
+}
+
+/// The eight settings of a control of the matrix, out of the patch into the form that the voices use.
+fn matrix_row(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let own = Part::<0x24>::load(ram, cpu.r[15])?;
+    let patch = own.i(0xc).cast_unsigned();
+    if patch == 0 || cpu.r[13] != 0x8947_d310 {
+        return None;
+    }
+    let base = cpu.r[14].wrapping_mul(13).wrapping_add(0x300);
+    let mut v = [0; 8];
+    for (v, at) in v.iter_mut().zip([0x15, 0x17, 0x18, 0x1a, 0x1d, 0x1e, 0x1f, 0x20]) {
+        *v = setting(ram, patch, base + at)?;
+    }
+    for v in &mut v[4..7] {
+        *v = *v * 100 / 63;
+    }
+    let to = cpu.r[11].wrapping_add(1);
+    ram.load_some(to, &mut [0; 7])?;
+    ram.store(to, &std::array::from_fn::<u8, 7, _>(|i| v[i] as u8));
+    let mut left = [0u8; 0x14];
+    for (to, x) in left.as_chunks_mut::<4>().0.iter_mut().zip([0x315u32, 0x317, 0x318, 0x31a, 0x8208_2083]) {
+        *to = x.to_le_bytes();
+    }
+    ram.store(cpu.r[15].wrapping_add(0x10), &left);
+    cpu.r[0] = v[7].wrapping_mul(5).cast_unsigned();
+    cpu.r[6] = v[7].cast_unsigned();
+    cpu.r[14] = base + 0x20;
+    Some(Done { pc: 0x894d_fa5c, steps: 700 })
+}
+
+/// The screen: a rectangle of one color. `r9` its width, `r10` from one row to the next, `r12` the color, `r13` where
+/// to, `r14` the rows that are left.
+fn rectangle(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    const WIDE: usize = 1024;
+    let (wide, all) = (cpu.r[9] as usize, cpu.r[14].cast_signed());
+    if !(1..=WIDE).contains(&wide) || all <= 0 || cpu.r[11] != 0x8931_05d0 {
+        return None;
+    }
+    let rows = all.cast_unsigned().min((4096 / wide) as u32);
+    let row = |i: u32| cpu.r[13].wrapping_add(cpu.r[10].wrapping_mul(i));
+    for i in 0..rows {
+        ram.load_some(row(i), &mut [0])?;
+        ram.load_some(row(i).wrapping_add(wide as u32 - 1), &mut [0])?;
+    }
+    let color = [cpu.r[12] as u8; WIDE];
+    for i in 0..rows {
+        ram.store_some(row(i), &color[..wide]);
+    }
+    cpu.r[13] = row(rows);
+    cpu.r[14] -= rows;
+    let pc = if cpu.r[14] == 0 { 0x8931_d920 } else { cpu.pc };
+    Some(Done { pc, steps: u64::from(rows) * (50 + wide as u64 / 3) })
+}
+
+/// Some bytes out of a longer run of them, one after the other. `r1` to where, `r4` the reader with its place at 8,
+/// `r5` how many more.
+fn read_on(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    const MOST: u32 = 1024;
+    let (to, reader) = (cpu.r[1], cpu.r[4]);
+    if cpu.r[5] == 0 || cpu.r[14] != 0 {
+        return None;
+    }
+    let count = cpu.r[5].min(MOST);
+    let len = count as usize;
+    let from = Part::<4>::load(ram, reader.wrapping_add(8))?.i(0).cast_unsigned();
+    if overlap(to, len, from, len) || overlap(to, len, reader, 12) {
+        return None;
+    }
+    let mut bytes = [0u8; MOST as usize];
+    ram.load_some(to, &mut bytes[..len])?;
+    ram.load_some(from, &mut bytes[..len])?;
+    ram.store_some(to, &bytes[..len]);
+    ram.store(reader.wrapping_add(8), &from.wrapping_add(count).to_le_bytes());
+    cpu.r[1] = to.wrapping_add(count);
+    cpu.r[5] -= count;
+    let pc = if cpu.r[5] == 0 { 0x8948_0dde } else { cpu.pc };
+    Some(Done { pc, steps: 10 * u64::from(count) })
+}
+
+/// The screen: what is to be shown again grows by a rectangle, as far as that is within its bounds. `r4` the picture,
+/// `r5` the rectangle: left, top, right and bottom.
+fn to_draw_again(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let new = Part::<8>::load(ram, cpu.r[5])?;
+    let mut own = Part::<0x14>::load(ram, cpu.r[4].wrapping_add(0x10))?;
+    let any = own.i(0x10) != 0;
+    for i in 0..4 {
+        let (new, bound, old) = (new.h(2 * i), own.h(8 + 2 * i), own.h(2 * i));
+        let v = if i < 2 {
+            let v = new.max(0).max(bound);
+            if any { v.min(old) } else { v }
+        } else {
+            let v = new.min(bound);
+            if any { v.max(old) } else { v }
+        };
+        own.set_h(2 * i, v);
+    }
+    own.set(0x10, if any { own.i(0x10) } else { 1 });
+    own.store(ram);
+    Some(Done { pc: cpu.pr, steps: 85 })
+}
+
 /// What [`check`] found.
 #[derive(Clone, Debug)]
 pub struct Checked {
@@ -1375,6 +2899,9 @@ pub struct Checked {
     pub wrong: Vec<(u32, u8, u8)>,
     /// The CPU came to the place the routine named, with the same r8 to r15 (and r0, where it is a result).
     pub arrived: bool,
+    /// Float registers that differ: 0 or 1 for the bank in use or the other, and the number. What the OS's code
+    /// needs no more after the place may differ.
+    pub regs: Vec<(u8, u8)>,
 }
 
 /// What a routine would write.
@@ -1405,6 +2932,12 @@ impl Ram for Dry<'_> {
     }
     fn store_some(&mut self, at: u32, bytes: &[u8]) {
         self.bytes.extend((at & PHYS..).zip(bytes.iter().copied()));
+    }
+    fn shows(&self, at: u32, len: usize) -> bool {
+        self.board.shows(at, len)
+    }
+    fn show(&mut self, at: u32, bytes: &[u8]) {
+        self.store_some(at, bytes);
     }
 }
 
@@ -1462,8 +2995,16 @@ pub(crate) fn check(cpu: &mut Cpu, board: &mut Board) -> Option<Checked> {
     let stack = cpu.r[15] & PHYS;
     let mut noted = Noted { board, old: std::collections::BTreeMap::new() };
     let mut steps = 0;
-    let there = |cpu: &Cpu| cpu.pc == end.pc && cpu.r[8..] == end.r[8..];
-    while steps == 0 || !there(cpu) && steps < 100_000 {
+    // The letters end where the OS takes its registers from the stack again.
+    let live = if end.pc == 0x8931_e358 { 15 } else { 8 };
+    // What some count in.
+    let count = |cpu: &Cpu| match pc {
+        0x8802_868a => cpu.r[7],
+        0x8948_0dca => cpu.r[5],
+        _ => 0,
+    };
+    let there = |cpu: &Cpu| cpu.pc == end.pc && cpu.r[live..] == end.r[live..] && count(cpu) == count(&end);
+    while steps == 0 || !there(cpu) && steps < 1_000_000 {
         cpu.step(&mut noted);
         steps += 1;
     }
@@ -1483,7 +3024,15 @@ pub(crate) fn check(cpu: &mut Cpu, board: &mut Board) -> Option<Checked> {
         }
     }
     let arrived = there(cpu) && (pc != 0x8950_7520 || cpu.r[0] == end.r[0]);
-    Some(Checked { pc, steps, wrong, arrived })
+    let mut regs = Vec::new();
+    for bank in 0..2 {
+        for i in 0..16 {
+            if cpu.fr[bank][i] != end.fr[bank][i] {
+                regs.push(((bank ^ (cpu.fpscr >> 21 & 1) as usize) as u8, i as u8));
+            }
+        }
+    }
+    Some(Checked { pc, steps, wrong, arrived, regs })
 }
 
 #[cfg(test)]

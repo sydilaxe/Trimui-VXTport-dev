@@ -260,6 +260,10 @@ pub struct Touch {
     pub release_pending: bool,
 }
 
+/// The least time between two values of one edit knob, 33 ms. The firmware unpacks the whole patch and draws the whole
+/// screen again for each, so a host that sends one at each frame of its own would keep it busy with nothing else.
+pub const KNOB_GAP_CYCLES: u64 = 8_000_000;
+
 /// Front-panel MCU state and protocol handling.
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Panel {
@@ -283,6 +287,9 @@ pub struct Panel {
     /// is taken between inputs. Taps queued back to back empty within a few taps' length of the last input.
     #[serde(skip)]
     switch_queue: VecDeque<(u64, [u8; 4])>,
+    /// When each edit knob's last value went out, or will. Not in a saved state, whose format it would change.
+    #[serde(skip)]
+    knob_sent: [Option<u64>; KNOB_COUNT as usize],
 }
 
 impl Default for Panel {
@@ -308,6 +315,7 @@ impl Panel {
             announced: false,
             touch: Touch::default(),
             switch_queue: VecDeque::new(),
+            knob_sent: [None; KNOB_COUNT as usize],
         }
     }
 
@@ -412,12 +420,22 @@ impl Panel {
         }
     }
 
-    /// Set edit knob `knob` (0..[`KNOB_COUNT`], the LCD number minus one) to `value` at `now`. A value
-    /// above 127 is clamped to 127. A knob at or above [`KNOB_COUNT`] queues nothing.
+    /// Set edit knob `knob` (0..[`KNOB_COUNT`], the LCD number minus one) to `value` at `now`, or
+    /// [`KNOB_GAP_CYCLES`] after its last value. A value that still waits is replaced, so the last one always
+    /// arrives. A value above 127 is clamped to 127. A knob at or above [`KNOB_COUNT`] queues nothing.
     pub fn set_knob(&mut self, now: u64, knob: u8, value: u8) {
-        if knob < KNOB_COUNT {
-            self.queue(now, knob_packet(knob, value.min(127)));
+        let Some(sent) = self.knob_sent.get_mut(usize::from(knob)) else {
+            return;
+        };
+        let packet = knob_packet(knob, value.min(127));
+        if let Some((_, p)) = self.switch_queue.iter_mut().find(|(_, p)| p[..2] == packet[..2]) {
+            *p = packet;
+            return;
         }
+        // A time after `now` is from before a restored state.
+        let due = sent.filter(|t| *t <= now).map_or(now, |t| now.max(t + KNOB_GAP_CYCLES));
+        *sent = Some(due);
+        self.queue(due, packet);
     }
 
     /// Insert a packet in the switch queue, due at `due`, after the packets already due by then.
@@ -810,10 +828,28 @@ mod tests {
         p.set_knob(500, 2, 64);
         assert_eq!(p.next_switch_due(), Some(500));
         assert_eq!(p.switch_reports(500), knob_packet(2, 64).to_vec());
-        p.set_knob(600, 2, 200);
-        assert_eq!(p.switch_reports(600), knob_packet(2, 127).to_vec());
+        p.set_knob(600 + KNOB_GAP_CYCLES, 2, 200);
+        assert_eq!(p.switch_reports(600 + KNOB_GAP_CYCLES), knob_packet(2, 127).to_vec());
         p.set_knob(700, KNOB_COUNT, 1);
         assert_eq!(p.next_switch_due(), None);
+    }
+
+    #[test]
+    fn a_knob_that_turns_fast_sends_its_last_value() {
+        let mut p = Panel::new();
+        p.set_knob(500, 2, 10);
+        assert_eq!(p.switch_reports(500), knob_packet(2, 10).to_vec());
+        for value in 11..20 {
+            p.set_knob(500 + u64::from(value), 2, value);
+        }
+        p.set_knob(600, 3, 1);
+        assert_eq!(p.switch_reports(600), knob_packet(3, 1).to_vec());
+        assert_eq!(p.next_switch_due(), Some(500 + KNOB_GAP_CYCLES));
+        assert_eq!(p.switch_reports(500 + KNOB_GAP_CYCLES), knob_packet(2, 19).to_vec());
+        assert_eq!(p.next_switch_due(), None);
+        // The clock is behind after a state is restored.
+        p.set_knob(5, 2, 7);
+        assert_eq!(p.switch_reports(5), knob_packet(2, 7).to_vec());
     }
 
     #[test]

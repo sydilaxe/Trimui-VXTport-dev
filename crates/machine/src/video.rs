@@ -109,6 +109,16 @@ impl Video {
         }
     }
 
+    /// Write `bytes` to the VRAM from offset `off`, as [`Video::write8`] would. Nothing happens if they do not fit.
+    pub(crate) fn write_some(&mut self, off: usize, bytes: &[u8]) {
+        if let Some(to) = off.checked_add(bytes.len()).and_then(|end| self.vram.get_mut(off..end)) {
+            self.writes += bytes.len() as u64;
+            // The display is drawn again if this moves, by however much.
+            self.changes += u64::from(*to != *bytes);
+            to.copy_from_slice(bytes);
+        }
+    }
+
     /// Read a little-endian 16-bit value at `off`.
     #[must_use]
     pub fn read16(&mut self, off: u32) -> u16 {

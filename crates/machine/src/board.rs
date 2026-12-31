@@ -26,7 +26,7 @@ use crate::uart16550::{self, Uart16550};
 use crate::panel::Panel;
 use crate::pccard::{PcCard, Space};
 use crate::sh7750::{AddrBuildHasher, Sh7750};
-use crate::video::{Video, WINDOW_LEN};
+use crate::video::{VRAM_LEN, Video, WINDOW_LEN};
 
 /// Area 5: the PC card slot (PCMCIA interface; PTEA selects the space).
 const AREA5: core::ops::Range<u32> = 0x1400_0000..0x1800_0000;
@@ -1046,6 +1046,12 @@ impl Board {
     #[inline]
     fn is_video(&self, addr: u32) -> bool {
         self.model == Model::VSynthXt && (VIDEO_BASE..VIDEO_BASE + WINDOW_LEN as u32).contains(&addr)
+    }
+
+    /// The offset in the display's memory of `len` bytes at a physical address, if it has all of them.
+    pub(crate) fn picture_index(&self, addr: u32, len: usize) -> Option<usize> {
+        let i = addr.checked_sub(VIDEO_BASE)? as usize;
+        (self.is_video(addr) && i + len <= VRAM_LEN).then_some(i)
     }
 
     /// Whether `phys` is plain memory for the JIT: RAM in either bank, or flash for reads.
