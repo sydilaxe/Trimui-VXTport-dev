@@ -69,6 +69,11 @@ leave the menu. *Two* gives the effects a thread of their own.
 system. On the first Brick Pro tried, the speed test needed 53 % of real time in silence, 78 % for
 four notes of the first patch and 142 % for four of the third: heavy patches still drop.
 
+Since 1.1.0 the busiest parts of the voices, VariPhrase among them, no longer run as emulated code of the synth's
+processor, but do the same in the Brick's own. They were checked number for number against the OS's code, and step in
+only for the OS that they were written for (XT 2.02). `speed.txt` has both: *nothing beside it* as the app runs, and
+*all voices emulated* as before.
+
 ## Build
 
     make            # build/trimui/vxtbrick

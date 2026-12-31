@@ -1129,6 +1129,25 @@ impl Board {
         self.xt_ram.get(i..i.checked_add(len)?)
     }
 
+    /// [`Board::put`] for a few bytes, of a number known when this is compiled.
+    #[inline]
+    pub(crate) fn put_few<const N: usize>(&mut self, addr: u32, bytes: &[u8; N]) {
+        let to = if let Some(i) = Self::sdram_index(addr) {
+            self.sdram.get_mut(i..i + N)
+        } else if let Some(i) = self.xt_ram_index(addr) {
+            self.xt_ram.get_mut(i..i + N)
+        } else {
+            None
+        };
+        let Some(to) = to.and_then(<[u8]>::first_chunk_mut) else { return };
+        *to = *bytes;
+        self.ram_written(addr);
+        let last = addr + N as u32 - 1;
+        if last >> 12 != addr >> 12 {
+            self.ram_written(last);
+        }
+    }
+
     /// Copy `bytes` to RAM at physical address `addr`, as the CPU's stores would. Nothing happens if they do not
     /// all fit in one bank.
     pub(crate) fn put(&mut self, addr: u32, bytes: &[u8]) {

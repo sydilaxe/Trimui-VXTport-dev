@@ -149,6 +149,8 @@ pub unsafe extern "C" fn vxt_start(c: *const VxtConfig) -> *mut Vxt {
         },
         options: Options {
             voice_helpers: usize::try_from(c.voice_helpers).unwrap_or(0).min(3),
+            // To compare: VX_NATIVE=0 leaves all of it to the OS's code.
+            native_voices: std::env::var_os("VX_NATIVE").is_none_or(|v| v != "0"),
             dsp_thread: c.voice_helpers >= 0,
             low_memory: true,
             target_fill_frames: fill,

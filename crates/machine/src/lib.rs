@@ -21,6 +21,7 @@ pub mod delta;
 pub mod video;
 pub use sh4_jit::cores;
 pub mod esp_thread;
+pub mod native;
 pub mod par_voice;
 pub mod voice_mod;
 #[cfg(test)]
@@ -127,6 +128,9 @@ pub struct Machine {
     /// Helper threads for the voices (see [`Machine::set_voice_helpers`]). Transient.
     #[serde(skip)]
     par_voices: Option<Box<par_voice::ParVoices>>,
+    /// Parts of the voices' renderer that the host does itself (see [`Machine::set_native_voices`]). Transient.
+    #[serde(skip)]
+    native: Option<native::Known>,
     /// Inside [`Machine::run_cycles`], the only place where the helpers work. Transient.
     #[serde(skip)]
     par_active: bool,
@@ -223,6 +227,7 @@ impl Machine {
             hd_observed_step: u64::MAX,
             voice_mod: None,
             par_voices: None,
+            native: None,
             par_active: false,
             #[cfg(feature = "profiling")]
             dispatch: DispatchStats::default(),
@@ -270,7 +275,7 @@ impl Machine {
         if helpers != self.par_voices.as_ref().map_or(0, |p| p.helpers()) {
             self.par_voices = None;
             if helpers > 0 {
-                self.par_voices = Some(Box::new(par_voice::ParVoices::new(helpers)?));
+                self.par_voices = Some(Box::new(par_voice::ParVoices::new(helpers, self.native.is_some())?));
             }
             self.set_hook_stops();
         }
@@ -297,6 +302,34 @@ impl Machine {
                 jit.note_code_page(page);
             }
         }
+        self.pass(last_pc, steps, cycles);
+        Some(steps)
+    }
+
+    /// Do parts of the V-Synth XT's voices in code of the host's own (see [`native`]). It works in
+    /// [`Machine::run_cycles`], with the JIT and block timing on. The sound is the same, but the emulated CPU gets
+    /// more time. Turn it on before the machine plays: compiled code without the stops is dropped.
+    ///
+    /// # Errors
+    /// Fails if the voice helpers cannot start again.
+    pub fn set_native_voices(&mut self, on: bool) -> Result<(), String> {
+        if on != self.native.is_some() {
+            self.native = on.then(native::Known::default);
+            let helpers = self.par_voices.take().map_or(0, |p| p.helpers());
+            self.set_voice_helpers(helpers)?;
+            self.set_hook_stops();
+        }
+        Ok(())
+    }
+
+    /// Compare the host's part of a voice's renderer that starts at the CPU's PC, if there is one, with the OS's
+    /// own code, which then has run. For tests: the clock stands still.
+    pub fn check_native_voice(&mut self) -> Option<native::Checked> {
+        native::check(&mut self.cpu, &mut self.board)
+    }
+
+    /// The host did some work of the CPU's: `steps` of it in `cycles`.
+    fn pass(&mut self, last_pc: u32, steps: u64, cycles: u64) {
         self.board.pc = last_pc;
         self.board.step = self.steps + steps - 1;
         self.steps += steps;
@@ -307,7 +340,6 @@ impl Machine {
             self.cycles = cap;
             self.advance_devices(now, cap);
         }
-        Some(steps)
     }
 
     /// The modulation of the voices, if it is on.
@@ -333,6 +365,9 @@ impl Machine {
             stops.extend_from_slice(&voice_mod::pc::ALL);
         } else if self.par_voices.is_some() {
             stops.push(voice_mod::pc::VOICE);
+        }
+        if self.native.is_some() {
+            stops.extend_from_slice(&native::PCS);
         }
         if let Some(jit) = self.jit.as_mut() {
             jit.set_extra_stops(&stops);
@@ -1125,6 +1160,20 @@ impl Machine {
         {
             return steps;
         }
+        if self.par_active
+            && self.block_timing
+            && let Some(native) = self.native.as_mut()
+        {
+            let at = self.cpu.pc;
+            if self.board.code_pages_dirty() {
+                // The pages stay marked, for the JIT.
+                native.forget();
+            }
+            if let Some(took) = native.run(&mut self.cpu, &mut self.board) {
+                self.pass(at, took, took);
+                return took;
+            }
+        }
         let mut max_steps = max_steps;
         if self.hot.is_some() {
             // Units end on sample points, so the sampler sees the PC at every multiple.
@@ -1144,7 +1193,7 @@ impl Machine {
             }
         }
         let next = {
-            let Self { cpu, board, jit, panel_seen, cycles, stop_at, par_voices, .. } = self;
+            let Self { cpu, board, jit, panel_seen, cycles, stop_at, par_voices, native, .. } = self;
             let Some(jit) = jit.as_deref_mut() else {
                 return 0;
             };
@@ -1152,6 +1201,9 @@ impl Machine {
             let dirty = board.take_dirty_code_pages();
             if !dirty.is_empty() {
                 jit.invalidate_pages(&dirty);
+                if let Some(native) = native {
+                    native.forget();
+                }
                 if let Some(par) = par_voices.as_deref_mut() {
                     par.code_changed(&dirty);
                 }

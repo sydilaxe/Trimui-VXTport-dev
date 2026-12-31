@@ -18,12 +18,52 @@
 //! which ends `execute`'s loop.
 
 use super::arena::Arena;
-use super::emit::HostEmitter;
+use super::emit::{Emit, HostEmitter};
 
 /// The published stubs of an arena.
 pub(crate) struct Stubs {
     /// The entry stub: a `BlockFn`.
     pub entry: usize,
+}
+
+/// The number of values that a key's bits have.
+const KEYS: usize = 128;
+
+/// The searches for the next block (see `region::search`) that the fragments go on to, by the bits of the
+/// key, and what they were made for: the chain attempts before a block becomes a region, and the timing.
+pub(crate) struct Searches {
+    at: Vec<usize>,
+    made_for: (Option<u64>, bool),
+    /// Keeps the code mapped.
+    _arena: Option<Arena>,
+}
+
+impl Searches {
+    pub(crate) fn none() -> Searches {
+        Searches { at: Vec::new(), made_for: (None, false), _arena: None }
+    }
+
+    /// The searches for these settings. No run may be under way.
+    #[inline]
+    pub(crate) fn get(&mut self, hot: Option<u64>, block_timing: bool) -> Result<&[usize], String> {
+        if self.at.is_empty() || self.made_for != (hot, block_timing) {
+            *self = Self::make(hot, block_timing)?;
+        }
+        Ok(&self.at)
+    }
+
+    #[cold]
+    fn make(hot: Option<u64>, block_timing: bool) -> Result<Searches, String> {
+        let margin = u32::try_from(crate::codegen::entry_margin(block_timing)).map_err(|e| e.to_string())?;
+        let mut arena = Arena::for_stubs()?;
+        let mut at = Vec::with_capacity(KEYS);
+        for bits in 0..KEYS as u8 {
+            let mut e = HostEmitter::new(None);
+            super::region::search(&mut e, crate::Key::from_bits(bits), hot, margin, false);
+            at.push(arena.publish(&e.finish()?, 64)?);
+        }
+        Ok(Searches { at, made_for: (hot, block_timing), _arena: Some(arena) })
+    }
 }
 
 impl Stubs {
@@ -91,6 +131,7 @@ mod tests {
                 &mut links,
                 &mut hits,
                 &[runtime::NO_JUMP],
+                &[],
                 &raw const map,
                 &raw const *write_map,
                 &window,

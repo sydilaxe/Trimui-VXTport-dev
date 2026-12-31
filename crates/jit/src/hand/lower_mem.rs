@@ -15,7 +15,6 @@
 //! The literal-pool loads of a region's unit read a constant where the unit's pool holds one
 //! ([`pool_value`]), as `inline.rs`'s `set_pool` does.
 
-use std::collections::HashMap;
 use std::mem::offset_of;
 
 use sh4::decode::{Op, d4, m, n, u8imm};
@@ -60,7 +59,7 @@ fn pc_relative(op: Op, pc: u32, raw: u16) -> u32 {
 /// The literal-pool value a `MOV.L @(disp,PC),Rn` or `MOV.W @(disp,PC),Rn` at `pc` reads, when the
 /// unit's `pool` holds it (the region re-checks the pool at install and drops itself when the page is
 /// written).
-pub(crate) fn pool_value(pool: &HashMap<(u32, u8), u32>, op: Op, pc: u32, raw: u16) -> Option<u32> {
+pub(crate) fn pool_value(pool: &crate::quick::Map<(u32, u8), u32>, op: Op, pc: u32, raw: u16) -> Option<u32> {
     match op {
         Op::MovLPc => pool.get(&(pc_relative(op, pc, raw), 4)).copied(),
         Op::MovWPc => pool.get(&(pc_relative(op, pc, raw), 2)).copied(),

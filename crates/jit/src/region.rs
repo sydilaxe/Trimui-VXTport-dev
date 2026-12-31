@@ -22,11 +22,11 @@
 //! exist and compares the CPU's PC at run time, so an edge that is missing or wrong can only be
 //! taken into the exit path, never into a wrong block.
 
-use std::collections::{HashMap, HashSet};
 
 use sh4::Bus;
 use sh4::decode::{Op, decode, m, n, s8imm, u8imm};
 
+use crate::quick::{Map, Set};
 use crate::Key;
 use crate::codegen::{key_after, key_after_slot, may_chain_after, may_continue_after};
 use crate::discover::{StepInfo, discover_with_stops};
@@ -58,7 +58,7 @@ pub struct Unit {
     /// Same-page literal-pool constants `((addr, width) -> value)` for `MovLPc`/`MovWPc` in this
     /// unit (empty for single-unit blocks so code-cache keys stay pure). Safe because the code
     /// page is marked in `code_bits` and any write to it invalidates the region.
-    pub pool: HashMap<(u32, u8), u32>,
+    pub pool: Map<(u32, u8), u32>,
     /// Statically resolved target of a trailing `JSR @Rn` or `JMP @Rn` loaded from `pool`, if any.
     pub static_call_target: Option<u32>,
 }
@@ -82,7 +82,7 @@ impl Unit {
                 end = end_taken;
             }
         }
-        Self { pc, key, steps, keys, end, end_taken, pool: HashMap::new(), static_call_target: None }
+        Self { pc, key, steps, keys, end, end_taken, pool: Map::default(), static_call_target: None }
     }
 
     fn with_pool<B: Bus>(pc: u32, key: Key, steps: Vec<StepInfo>, bus: &mut B) -> Self {
@@ -168,7 +168,7 @@ impl Unit {
 pub struct Region {
     /// The units, entry first.
     pub units: Vec<Unit>,
-    index: HashMap<(u32, Key), usize>,
+    index: Map<(u32, Key), usize>,
     /// Return points of the calls in the region: the PC after a call's slot, with the key the call
     /// runs under. An RTS in the region is guarded by these.
     pub returns: Vec<(u32, Key)>,
@@ -214,7 +214,7 @@ impl Region {
     #[must_use]
     pub fn single(pc: u32, key: Key, steps: Vec<StepInfo>) -> Self {
         let unit = Unit::new(pc, key, steps);
-        let mut index = HashMap::new();
+        let mut index = Map::default();
         index.insert((pc, key), 0);
         let mut region = Self { units: vec![unit], index, returns: Vec::new(), window: None };
         region.collect_returns();
@@ -231,7 +231,7 @@ impl Region {
     /// The region formed from the block at `pc` under `key`, or `None` when fewer than two units
     /// are reachable (a block already covers that case).
     pub fn form<B: Bus>(bus: &mut B, pc: u32, key: Key) -> Option<Self> {
-        Self::form_with_stops(bus, pc, key, &[], &HashSet::new())
+        Self::form_with_stops(bus, pc, key, &[], &|_| false)
     }
 
     /// Like [`Region::form`], but never inlines a non-entry unit at any PC in `stops` (so control
@@ -242,10 +242,10 @@ impl Region {
         pc: u32,
         key: Key,
         stops: &[u32],
-        has: &HashSet<(u32, Key)>,
+        has: &impl Fn(&(u32, Key)) -> bool,
     ) -> Option<Self> {
         // Where units start is known only when all are found: the second time they end there.
-        let first = Self::form_once(bus, pc, key, stops, has, &HashSet::new())?;
+        let first = Self::form_once(bus, pc, key, stops, has, &Set::default())?;
         let heads = first.index.keys().copied().collect();
         Self::form_once(bus, pc, key, stops, has, &heads)
     }
@@ -255,13 +255,13 @@ impl Region {
         pc: u32,
         key: Key,
         stops: &[u32],
-        has: &HashSet<(u32, Key)>,
-        heads: &HashSet<(u32, Key)>,
+        has: &impl Fn(&(u32, Key)) -> bool,
+        heads: &Set<(u32, Key)>,
     ) -> Option<Self> {
-        let out = |at: u32, key: Key| stops.contains(&at) || has.contains(&(at, key));
+        let out = |at: u32, key: Key| stops.contains(&at) || has(&(at, key));
         let ends = |at: u32, key: Key| out(at, key) || heads.contains(&(at, key));
         let window = Window::of(&bus.ram_regions());
-        let mut region = Self { units: Vec::new(), index: HashMap::new(), returns: Vec::new(), window };
+        let mut region = Self { units: Vec::new(), index: Map::default(), returns: Vec::new(), window };
         let mut total = 0;
         region.add(bus, pc, key, &out, &ends, &mut total)?;
         let mut next = 0;

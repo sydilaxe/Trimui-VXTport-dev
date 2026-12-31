@@ -30,7 +30,7 @@ use std::cell::Cell;
 use arena::Arena;
 use sh4::decode::Op;
 #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
-pub(crate) use stubs::Stubs;
+pub(crate) use stubs::{Searches, Stubs};
 
 use crate::inline::Mode;
 
@@ -256,6 +256,8 @@ pub(crate) struct HandState {
     /// as the `Jit`.
     #[allow(dead_code, reason = "never read: it keeps the stubs' memory mapped")]
     pub stub_arena: Arena,
+    /// The search that the fragments share.
+    pub searches: Searches,
     /// Fragments compiled on the emulation thread. Replaced on flush, after every entry that points
     /// into it is gone.
     pub arena: Arena,
@@ -270,7 +272,7 @@ impl HandState {
         }
         let mut stub_arena = Arena::for_stubs()?;
         let stubs = Stubs::new(&mut stub_arena)?;
-        Ok(HandState { stubs, stub_arena, arena: Arena::new()? })
+        Ok(HandState { stubs, stub_arena, searches: Searches::none(), arena: Arena::new()? })
     }
 }
 
@@ -307,5 +309,19 @@ pub(crate) struct Stubs {
 impl Stubs {
     pub(crate) fn new(_arena: &mut Arena) -> Result<Stubs, String> {
         Err("the hand-written backend does not support this architecture".to_owned())
+    }
+}
+
+/// The searches, on an architecture without code generation: there is no code that needs them.
+#[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+pub(crate) struct Searches;
+
+#[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+impl Searches {
+    pub(crate) fn none() -> Searches {
+        Searches
+    }
+    pub(crate) fn get(&mut self, _hot: Option<u64>, _block_timing: bool) -> Result<&[usize], String> {
+        Ok(&[])
     }
 }

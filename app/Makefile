@@ -12,6 +12,8 @@ GLIBC    := 2.28
 ZTARGET  := aarch64-linux-gnu.$(GLIBC)
 RTARGET  := aarch64-unknown-linux-gnu
 CPU      := cortex_a53
+# Not the extensions that a chip with these cores may lack.
+RUSTCPU  := -C target-cpu=cortex-a53 -C target-feature=-aes,-sha2
 APP      := vxtbrick
 NAME     := VXTBrick
 TARGET   := $(if $(CARGO_TARGET_DIR),$(CARGO_TARGET_DIR),../target)
@@ -32,7 +34,7 @@ STAGE    := build/mux/$(NAME)
 all: build/trimui/$(APP)
 
 $(TARGET)/$(RTARGET)/release/libvxt_brick.a: $(RUST)
-	cd .. && cargo zigbuild --release --target $(RTARGET).$(GLIBC) -p vxt-brick
+	cd .. && RUSTFLAGS="$(RUSTFLAGS) $(RUSTCPU)" cargo zigbuild --release --target $(RTARGET).$(GLIBC) -p vxt-brick
 
 build/trimui/obj/%.o: %.c $(HDR) VERSION
 	@mkdir -p build/trimui/obj

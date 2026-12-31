@@ -1844,7 +1844,7 @@ fn regions_have_each_step_once() {
     assert!(region.target(0x0001_0002, key).is_some(), "the loop's head starts a unit");
     // What another region has stays out.
     let has = HashSet::from([(0x0001_0002, key)]);
-    let region = Region::form_with_stops(&mut bus, 0x0001_0008, key, &[], &has).expect("a region");
+    let region = Region::form_with_stops(&mut bus, 0x0001_0008, key, &[], &|at| has.contains(at)).expect("a region");
     assert!(region.target(0x0001_0000, key).is_some());
     assert!(!pcs(&region).contains(&0x0001_0002), "{:x?}", pcs(&region));
 }

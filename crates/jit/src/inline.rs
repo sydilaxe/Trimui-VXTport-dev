@@ -23,7 +23,6 @@ use cranelift_codegen::ir::{Block, BlockArg, FuncRef, InstBuilder, MemFlagsData,
 use cranelift_frontend::{FunctionBuilder, Variable};
 use sh4::cpu::{jit_layout as cpu_off, sr};
 use sh4::decode::{Op, d4, decode, m, n, s8imm, s12, u8imm};
-use std::collections::HashMap;
 use std::mem::offset_of;
 
 use crate::Key;
@@ -695,7 +694,7 @@ pub struct InlineEmitter<'a> {
     /// The cached guest registers (see [`RegCache`]).
     pub regs: RegCache,
     /// Optional same-page literal-pool map for the current unit (multi-unit regions only).
-    pool: Option<&'a HashMap<(u32, u8), u32>>,
+    pool: Option<&'a crate::quick::Map<(u32, u8), u32>>,
     /// Shared cold exit block `(cycles, steps, pc, last_pc, cur_pc, in_slot)` for exact-timing
     /// cycle-limit exits. Flushes dirty registers and stores run state once per function.
     cap_exit: Option<Block>,
@@ -744,7 +743,7 @@ impl<'a> InlineEmitter<'a> {
     }
 
     /// Set the current unit's same-page literal-pool constants (empty/None for single blocks).
-    pub fn set_pool(&mut self, pool: &'a HashMap<(u32, u8), u32>) {
+    pub fn set_pool(&mut self, pool: &'a crate::quick::Map<(u32, u8), u32>) {
         self.pool = (!pool.is_empty()).then_some(pool);
     }
 

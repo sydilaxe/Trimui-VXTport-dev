@@ -100,17 +100,16 @@ fn measure(m: &mut Machine, ms: u64) -> String {
 }
 
 /// With `long`, each stretch is measured for some seconds, and `profile` is said before it.
-fn one(snap: &Path, hash: &str, helpers: usize, effects: bool, long: bool, say: &mut dyn FnMut(&str)) -> Result<(), String> {
+fn one(snap: &Path, hash: &str, native: bool, long: bool, say: &mut dyn FnMut(&str)) -> Result<(), String> {
     let mut m = cache::load_snapshot(snap, hash).map_err(|e| format!("no boot snapshot: {e}"))?;
     m.idle_skip = true;
     m.set_block_timing(true);
     m.enable_jit()?;
-    machine::cores::enable(helpers > 0);
-    machine::cores::place(machine::cores::Role::Machine(helpers, effects));
-    m.set_voice_helpers(helpers)?;
+    machine::cores::enable(false);
+    m.set_native_voices(native)?;
     m.board.dsp_enabled = true;
     m.board.dsp.set_engine(DspEngine::Native);
-    m.board.dsp.set_threaded(effects).map_err(|e| e.to_string())?;
+    m.board.dsp.set_threaded(true).map_err(|e| e.to_string())?;
     m.board.irl_sources.clear();
     vxt_engine::setup::enable_audio(&mut m, vxt_engine::setup::AUDIO_PERIOD_CYCLES);
     run(&mut m, 200);
@@ -151,7 +150,8 @@ pub unsafe extern "C" fn vxt_speed_test(
 ) -> c_int {
     // SAFETY: the caller's promise.
     let (Some(package), Some(cache_dir)) = (unsafe { text(package) }, unsafe { text(cache_dir) }) else { return -1 };
-    let ways = [(None, 0), (Some(Load::Sums), 1), (Some(Load::Memory), 1), (Some(Load::Sums), 2), (Some(Load::Memory), 2)];
+    // With the voices' own code, but once.
+    let ways = [(None, 0, true), (None, 0, false), (Some(Load::Sums), 1, true), (Some(Load::Memory), 1, true)];
     let mut done = 0;
     let say = |line: &str, done: usize| {
         let mut line = line.to_owned();
@@ -166,9 +166,10 @@ pub unsafe extern "C" fn vxt_speed_test(
         }
     };
     let snap = cache::snapshot_path(Path::new(cache_dir), &hash);
-    for (load, busy) in ways {
+    for (load, busy, native) in ways {
         let what = match load {
-            None => "nothing beside it:".to_owned(),
+            None if native => "nothing beside it:".to_owned(),
+            None => "the same, all voices emulated:".to_owned(),
             Some(Load::Sums) => format!("{busy} more cores busy with sums:"),
             Some(Load::Memory) => format!("{busy} more cores busy with memory:"),
         };
@@ -178,7 +179,7 @@ pub unsafe extern "C" fn vxt_speed_test(
             for _ in 0..busy {
                 s.spawn(|| load.map(|l| l.run(&stop)));
             }
-            let ran = one(&snap, &hash, 0, true, load.is_none(), &mut |line| say(line, done));
+            let ran = one(&snap, &hash, native, load.is_none() && native, &mut |line| say(line, done));
             stop.store(true, Ordering::Relaxed);
             ran
         });

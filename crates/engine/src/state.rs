@@ -1258,6 +1258,7 @@ pub(crate) fn set_threads(m: &mut Machine, opts: &Options) -> Result<(), String>
     let helpers = if opts.jit { opts.voice_helpers } else { 0 };
     machine::cores::place(machine::cores::Role::Machine(helpers, opts.dsp_thread));
     m.set_voice_helpers(helpers).map_err(|e| format!("the voice threads: {e}"))?;
+    m.set_native_voices(opts.jit && opts.native_voices).map_err(|e| format!("the voice threads: {e}"))?;
     m.board.dsp.set_threaded(opts.dsp_thread).map_err(|e| format!("the effects thread: {e}"))
 }
 

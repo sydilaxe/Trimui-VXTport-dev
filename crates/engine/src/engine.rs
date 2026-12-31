@@ -94,6 +94,9 @@ pub struct Options {
     /// Threads that render voices beside the worker (V-Synth XT only, see `machine::par_voice`). 0: none, and
     /// the sound is that of one CPU bit for bit.
     pub voice_helpers: usize,
+    /// Parts of the voices are rendered in code of the host's own instead of the OS's (see
+    /// [`Machine::set_native_voices`]). The sound is the same.
+    pub native_voices: bool,
     /// Run the effects chip on a thread of its own. The sound comes 1.45 ms later (`machine::esp_thread`).
     pub dsp_thread: bool,
     /// For a computer with little memory: hold no copy of the boot snapshot or of a state payload
@@ -126,6 +129,7 @@ impl Default for Options {
             jit_async: true,
             jit_block_timing: true,
             voice_helpers: 0,
+            native_voices: false,
             dsp_thread: false,
             low_memory: false,
             jit_code_cache: true,

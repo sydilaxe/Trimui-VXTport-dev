@@ -297,6 +297,8 @@ pub struct BlockCtx {
     /// The jump table (`crate::DIRECT_SLOTS` entries, see [`jump_slot`]), which the hand-written
     /// backend's chains look in first.
     pub jumps: *const Link,
+    /// The hand-written backend's searches for the next block, one for each [`Key`](crate::Key)'s bits.
+    pub searches: *const usize,
     /// Cycles of the completed steps of this run.
     pub cycles: u64,
     /// Completed steps of this run.
@@ -843,6 +845,7 @@ pub fn execute<H: JitHost>(
     links: &mut [Link],
     link_hits: &mut [u64],
     jumps: &[Link],
+    searches: &[usize],
     ram_map: *const [u64; RAM_MAP_LEN],
     write_map: *const [u64; WRITE_MAP_LEN],
     window: &WindowMap,
@@ -860,6 +863,7 @@ pub fn execute<H: JitHost>(
         links: links.as_mut_ptr(),
         link_hits: link_hits.as_mut_ptr(),
         jumps: jumps.as_ptr(),
+        searches: searches.as_ptr(),
         cycles: 0,
         steps: 0,
         cycle_limit: chain.cycle_limit.min(steps_as_cycles(chain.step_limit)),

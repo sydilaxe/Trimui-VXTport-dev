@@ -26,6 +26,7 @@ use sh4_jit::guest_ram::{PAGE, RamSource, RamView};
 use sh4_jit::{Chain, Jit, JitHost, Key, Start};
 
 use crate::board::Board;
+use crate::native::{self, Known, Ram};
 use crate::voice_mod::{VOICE_BYTES, is_supported, pc};
 
 /// The OS's voice memory, as a physical address, and more voices than it has.
@@ -149,7 +150,7 @@ fn word(board: &Board, at: u32) -> Option<u32> {
 }
 
 impl ParVoices {
-    pub(crate) fn new(helpers: usize) -> Result<Self, String> {
+    pub(crate) fn new(helpers: usize, native: bool) -> Result<Self, String> {
         let shared = Arc::new(Shared {
             jobs: Default::default(),
             inputs: Mutex::default(),
@@ -159,7 +160,7 @@ impl ParVoices {
         let mut this = Self {
             shared,
             threads: Vec::new(),
-            own: Helper::new()?,
+            own: Helper::new(native)?,
             code: 0,
             code_pages: std::collections::HashSet::new(),
             supported: None,
@@ -171,7 +172,7 @@ impl ParVoices {
             let (ready, made) = std::sync::mpsc::channel();
             let thread = std::thread::Builder::new()
                 .name(format!("vxt-voice-{}", i + 1))
-                .spawn(move || match Helper::new() {
+                .spawn(move || match Helper::new(native) {
                     Ok(mut helper) => {
                         crate::cores::place(crate::cores::Role::Voice(i));
                         let _ = ready.send(Ok(()));
@@ -366,6 +367,8 @@ fn wait(job: &Job) -> u8 {
 }
 
 struct Helper {
+    /// The host's own parts of the renderer, if they are on.
+    native: Option<Known>,
     jit: Jit,
     bus: VoiceBus,
     code: u64,
@@ -373,11 +376,15 @@ struct Helper {
 }
 
 impl Helper {
-    fn new() -> Result<Self, String> {
+    fn new(native: bool) -> Result<Self, String> {
         let mut jit = Jit::new()?;
         jit.set_block_timing(true);
-        jit.set_extra_stops(&[pc::VOICE_DONE]);
-        Ok(Self { jit, bus: VoiceBus::default(), code: 0, before: vec![0; VOICE_BYTES as usize] })
+        let mut stops = vec![pc::VOICE_DONE];
+        if native {
+            stops.extend(native::PCS);
+        }
+        jit.set_extra_stops(&stops);
+        Ok(Self { native: native.then(Known::default), jit, bus: VoiceBus::default(), code: 0, before: vec![0; VOICE_BYTES as usize] })
     }
 
     fn serve(&mut self, shared: &Shared) {
@@ -420,6 +427,9 @@ impl Helper {
         if self.code != inputs.code {
             self.code = inputs.code;
             self.jit.invalidate_all();
+            if let Some(known) = &mut self.native {
+                known.forget();
+            }
             self.bus.code_pages.fill(0);
         }
         if self.bus.prepare(inputs).is_err() {
@@ -432,6 +442,13 @@ impl Helper {
             if self.bus.fault || cycles > MAX_CYCLES {
                 self.bus.copy_in(work.voice, &self.before);
                 return false;
+            }
+            let at = cpu.pc;
+            if let Some(took) = self.native.as_mut().and_then(|n| n.run(cpu, &mut self.bus)) {
+                steps += took;
+                cycles += took;
+                last_pc = at;
+                continue;
             }
             if let Some(id) = self.jit.lookup(&mut self.bus, cpu.pc, Key::of_cpu(cpu)) {
                 let chain = Chain { cycle_limit: MAX_CYCLES, step_limit: u64::MAX };
@@ -539,6 +556,30 @@ impl VoiceBus {
         self.copy_out(at, &mut b);
         b
     }
+}
+
+impl Ram for VoiceBus {
+    #[inline(always)]
+    fn load<const N: usize>(&mut self, at: u32) -> Option<[u8; N]> {
+        // Outside RAM the OS's own code meets the fault.
+        let at = phys(at);
+        let (base, view) = self.ram.iter().find(|(base, view)| inside(at, N, *base, view.len()))?;
+        let mut out = [0; N];
+        view.read((at - base) as usize, &mut out);
+        Some(out)
+    }
+    #[inline]
+    fn store<const N: usize>(&mut self, at: u32, bytes: &[u8; N]) {
+        self.copy_in(phys(at), bytes);
+    }
+    #[inline]
+    fn store_some(&mut self, at: u32, bytes: &[u8]) {
+        self.copy_in(phys(at), bytes);
+    }
+}
+
+fn inside(at: u32, len: usize, base: u32, size: usize) -> bool {
+    at.checked_sub(base).is_some_and(|o| o as usize + len <= size)
 }
 
 impl Bus for VoiceBus {

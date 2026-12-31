@@ -15,6 +15,7 @@ mod footprint;
 pub mod guest_ram;
 mod hand;
 mod inline;
+pub mod quick;
 mod region;
 mod regcache;
 mod runtime;
@@ -24,7 +25,6 @@ mod worker;
 mod tests;
 
 use std::cell::Cell;
-use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -32,6 +32,7 @@ use cranelift_jit::JITModule;
 
 type BlockFn = runtime::BlockFn;
 use code_cache::CodeCache;
+use quick::{Map, Set};
 use cranelift_module::FuncId;
 use hand::HandState;
 use sh4::{Bus, Cpu, RamRegion};
@@ -346,9 +347,9 @@ pub struct Jit {
     entries: Vec<Option<Entry>>,
     free: Vec<u32>,
     /// Compiled blocks, by entry.
-    index: HashMap<(u32, Key), u32>,
+    index: Map<(u32, Key), u32>,
     /// Compiled regions, by entry.
-    regions: HashMap<(u32, Key), u32>,
+    regions: Map<(u32, Key), u32>,
     direct: Vec<Direct>,
     /// Direct-linked successors, read by compiled code (same slots as `direct`, 16 bytes each).
     links: Vec<Link>,
@@ -359,7 +360,7 @@ pub struct Jit {
     jumps: Vec<Link>,
     /// The RAM map of the bus the last run used, rebuilt only when the bus's RAM banks change.
     ram: Option<RamMap>,
-    by_page: HashMap<u32, Vec<u32>>,
+    by_page: Map<u32, Vec<u32>>,
     live: usize,
     seq: u64,
     /// Chain attempts before a block becomes a region (0: no regions).
@@ -374,9 +375,9 @@ pub struct Jit {
     loop_stops: bool,
     /// Loop heads observed changing state repeatedly (active compute loops), suppressed from
     /// `loop_stops` so native loops run uninterrupted without exiting to the dispatcher.
-    suppressed_stops: std::collections::HashSet<u32>,
+    suppressed_stops: Set<u32>,
     /// Loop heads proven idle at least once; always kept in `stops` while `loop_stops` is on.
-    proven_idle_stops: std::collections::HashSet<u32>,
+    proven_idle_stops: Set<u32>,
     /// Fixed host hook PCs that always break blocks/regions and return to the host dispatcher.
     extra_stops: Vec<u32>,
     /// Up to two transient return-PC stops (set/cleared in O(1) without flushing).
@@ -385,7 +386,7 @@ pub struct Jit {
     /// 1 compiles on first use (the default).
     hot_after: u32,
     /// Lookups of entries not compiled yet, while `hot_after` is above 1.
-    cold: HashMap<(u32, Key), u32>,
+    cold: Map<(u32, Key), u32>,
     /// The compile worker, when compilation runs off the calling thread (see [`Jit::set_async`]).
     worker: Option<Worker>,
     /// The code cache (see [`Jit::attach_code_cache`]). Declared after `worker`, and must stay there:
@@ -393,12 +394,12 @@ pub struct Jit {
     /// writer, which waits for those clones. Dropping the worker first stops it and drops its jobs.
     code_cache: Option<CodeCache>,
     /// Requests in flight, by entry (async mode).
-    pending: HashMap<(u32, Key), Pending>,
+    pending: Map<(u32, Key), Pending>,
     /// Async hot-region promotion requests in flight (kept separate from `pending` so the existing
     /// single block keeps running seamlessly while the worker compiles the multi-unit region).
-    pending_regions: HashMap<(u32, Key), Pending>,
+    pending_regions: Map<(u32, Key), Pending>,
     /// Entries whose compile failed. They are interpreted until the cache is flushed.
-    failed: std::collections::HashSet<(u32, Key)>,
+    failed: Set<(u32, Key)>,
     /// The id the next request gets. Ids are never reused, so a late result cannot match a later request.
     next_req: u64,
     /// Jobs sent to the worker whose results have not been received yet (cancelled ones included).
@@ -408,11 +409,11 @@ pub struct Jit {
     /// Step PCs of the pending requests, with the number of requests that cover each. An entry
     /// reached inside a pending block is interpreted, not requested: the interpreter runs the
     /// block's steps, and only the block's successors are looked up (as a chain would).
-    covered: HashMap<u32, u32>,
+    covered: Map<u32, u32>,
     /// Step PCs of the live blocks other than each block's entry, with the number of blocks that
     /// hold each. A lookup at one of these PCs right after interpreted steps is a block being
     /// interpreted from the middle (see [`ENTRY_WEIGHT`]).
-    interior: HashMap<u32, u32>,
+    interior: Map<u32, u32>,
     /// A compiled run has finished since the last lookup (see [`ENTRY_WEIGHT`]).
     ran: bool,
     /// Compile threads for async mode (`SH4_JIT_WORKERS`, default 2).
@@ -505,14 +506,14 @@ impl Jit {
             hand,
             entries: Vec::new(),
             free: Vec::new(),
-            index: HashMap::new(),
-            regions: HashMap::new(),
+            index: Map::default(),
+            regions: Map::default(),
             direct: vec![Direct { pc: 0, key: Key(0), id: EMPTY }; DIRECT_SLOTS],
             links: vec![Link::default(); DIRECT_SLOTS],
             link_hits: vec![0; DIRECT_SLOTS],
             jumps: vec![runtime::NO_JUMP; DIRECT_SLOTS],
             ram: None,
-            by_page: HashMap::new(),
+            by_page: Map::default(),
             live: 0,
             seq: 0,
             region_hot,
@@ -521,22 +522,22 @@ impl Jit {
             stops: vec![0; runtime::STOP_BYTES].into_boxed_slice(),
             base_stops: vec![0; runtime::STOP_BYTES].into_boxed_slice(),
             loop_stops: false,
-            suppressed_stops: std::collections::HashSet::new(),
-            proven_idle_stops: std::collections::HashSet::new(),
+            suppressed_stops: Set::default(),
+            proven_idle_stops: Set::default(),
             extra_stops: Vec::new(),
             temp_stops: [None, None],
             hot_after: 1,
-            cold: HashMap::new(),
+            cold: Map::default(),
             worker: None,
             code_cache: None,
-            pending: HashMap::new(),
-            pending_regions: HashMap::new(),
-            failed: std::collections::HashSet::new(),
+            pending: Map::default(),
+            pending_regions: Map::default(),
+            failed: Set::default(),
             next_req: 0,
             in_flight: 0,
             cache_in_flight: 0,
-            covered: HashMap::new(),
-            interior: HashMap::new(),
+            covered: Map::default(),
+            interior: Map::default(),
             ran: false,
             workers: std::env::var("SH4_JIT_WORKERS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(2),
             block_timing: false,
@@ -1288,6 +1289,13 @@ impl Jit {
         let map: *const [u64; runtime::RAM_MAP_LEN] = &raw const *ram.map;
         let write_map: *const [u64; runtime::WRITE_MAP_LEN] = &raw const *ram.write_map;
         let stops = self.stops.as_ptr();
+        let searches = match &mut self.hand {
+            Some(hand) => {
+                let hot = (self.region_hot > 0).then_some(self.region_hot);
+                hand.searches.get(hot, self.block_timing).expect("memory for a page of code")
+            }
+            None => &[],
+        };
         let outcome = runtime::execute(
             func,
             cpu,
@@ -1297,6 +1305,7 @@ impl Jit {
             &mut self.links,
             &mut self.link_hits,
             &self.jumps,
+            searches,
             map,
             write_map,
             &ram.window,
@@ -1347,8 +1356,7 @@ impl Jit {
         if self.loop_stops {
             stops.extend(self.proven_idle_stops.iter().copied());
         }
-        let has = self.regions.keys().copied().filter(|&k| k != (pc, key)).collect();
-        Region::form_with_stops(bus, pc, key, &stops, &has)
+        Region::form_with_stops(bus, pc, key, &stops, &|at| *at != (pc, key) && self.regions.contains_key(at))
     }
 
     /// Form the region whose entry is `(pc, key)`. `None` when it cannot be formed or compiled.
