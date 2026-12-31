@@ -1252,6 +1252,13 @@ fn delta_reason(e: DeltaError) -> String {
     }
 }
 
+/// Give a machine the threads the options ask for. A state does not keep them, so a booted machine and a
+/// restored one both need this.
+pub(crate) fn set_threads(m: &mut Machine, opts: &Options) -> Result<(), String> {
+    m.set_voice_helpers(if opts.jit { opts.voice_helpers } else { 0 }).map_err(|e| format!("the voice threads: {e}"))?;
+    m.board.dsp.set_threaded(opts.dsp_thread).map_err(|e| format!("the effects thread: {e}"))
+}
+
 /// Set a machine rebuilt from a saved state up for running: the settings the state does not keep
 /// (idle skipping, the JIT, the DSP path and its capture). Unlike the boot's preparation this does
 /// not set up the audio interrupt again: the saved state already holds that source, and setting it
@@ -1266,6 +1273,7 @@ pub(crate) fn resume(m: &mut Machine, opts: &Options) -> Result<(), String> {
         m.set_jit_async(opts.jit_async)?;
         m.set_block_timing(opts.jit_block_timing);
     }
+    set_threads(m, opts)?;
     m.board.dsp_enabled = true;
     m.board.dsp.set_native_background_compile(opts.jit_async);
     m.board.dsp.set_engine(opts.dsp_engine);
@@ -1289,6 +1297,16 @@ mod tests {
     use std::time::Instant;
 
     use super::*;
+
+    /// A restored machine runs on the threads the options ask for, as a booted one does.
+    #[test]
+    fn a_restored_machine_gets_its_threads() {
+        let mut m = Machine::new(vec![0; 0x20000], machine::Model::VSynthXt, None);
+        let opts = Options { dsp_thread: true, voice_helpers: 1, ..Options::default() };
+        resume(&mut m, &opts).expect("resume");
+        assert!(m.board.dsp.is_threaded(), "the effects run apart");
+        assert_eq!(m.voice_helper_stats().is_some(), opts.jit, "the voices have a helper");
+    }
 
     /// A delta still computing when the engine stops is waited for, and no delta thread starts
     /// after the stop: none can run on after the library that holds its code is unloaded.

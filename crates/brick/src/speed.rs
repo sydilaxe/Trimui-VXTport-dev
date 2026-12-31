@@ -115,7 +115,7 @@ pub unsafe extern "C" fn vxt_speed_test(
 ) -> c_int {
     // SAFETY: the caller's promise.
     let (Some(package), Some(cache_dir)) = (unsafe { text(package) }, unsafe { text(cache_dir) }) else { return -1 };
-    let ways = [(0, false), (0, true), (1, true)];
+    let ways = [(0, false), (0, true)];
     let mut done = 0;
     let say = |line: &str, done: usize| {
         let mut line = line.to_owned();

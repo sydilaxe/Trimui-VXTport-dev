@@ -392,7 +392,7 @@ impl RestorePeek {
         let delta = config.restore.clone()?;
         let (hash, snap) = (hash.to_owned(), snap.to_path_buf());
         // Without the JIT (compiling for one look costs more than it saves), with idle skipping.
-        let options = Options { jit: false, ..config.options.clone() };
+        let options = Options { jit: false, dsp_thread: false, ..config.options.clone() };
         let cancel = Arc::new(AtomicBool::new(false));
         let (tx, rx) = mpsc::channel();
         let stop = Arc::clone(&cancel);
@@ -675,9 +675,8 @@ fn prepare(m: &mut Machine, opts: &Options) -> Result<()> {
     if opts.jit {
         m.set_jit_async(opts.jit_async).map_err(|e| anyhow::anyhow!("the JIT compile thread: {e}"))?;
         m.set_block_timing(opts.jit_block_timing);
-        m.set_voice_helpers(opts.voice_helpers).map_err(|e| anyhow::anyhow!("the voice threads: {e}"))?;
     }
-    m.board.dsp.set_threaded(opts.dsp_thread).map_err(|e| anyhow::anyhow!("the effects thread: {e}"))?;
+    state::set_threads(m, opts).map_err(anyhow::Error::msg)?;
     m.board.dsp_enabled = true;
     m.board.dsp.set_native_background_compile(opts.jit_async);
     m.board.dsp.set_engine(opts.dsp_engine);

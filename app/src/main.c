@@ -74,7 +74,7 @@ static void settings_load(void)
         if (!strcmp(line, "system")) set.system = atoi(v);
         if (!strcmp(line, "fill")) set.fill = atoi(v);
         if (!strcmp(line, "pen")) set.pen = atoi(v);
-        if (!strcmp(line, "threads")) set.sharing = SDL_max(0, SDL_min(4, atoi(v)));
+        if (!strcmp(line, "threads")) set.sharing = atoi(v) != 0;
         if (!strcmp(line, "samples") && *v) snprintf(set.samples, sizeof set.samples, "%s", v);
         if (!strcmp(line, "cards") && *v) snprintf(set.cards, sizeof set.cards, "%s", v);
         if (!strcmp(line, "projects") && *v) snprintf(set.projects, sizeof set.projects, "%s", v);
@@ -235,7 +235,7 @@ static int find_package(int *sit)
     return found;
 }
 
-static const char *const sharing_names[] = {"one", "effects apart (best)", "+ 1 for voices", "+ 2 for voices", "+ 3 for voices"};
+static const char *const sharing_names[] = {"one", "two (faster)"};
 static const char *const system_names[] = {"V-Synth", "VC-1 (D-50)", "VC-2 (Vocal Designer)"};
 
 static void state_path(char *out, int n) { snprintf(out, (size_t)n, "cache/state-%d.vxs", set.system); }
@@ -249,6 +249,7 @@ static void engine_start(void)
                    .card = access(set.card, R_OK) == 0 ? set.card : NULL, .system = set.system,
                    .voice_helpers = env_int("VX_HELPERS", set.sharing - 1), .fill = set.fill};
     was_ready = 0;
+    setpriority(PRIO_PROCESS, 0, 0); /* the engine's threads take this one's priority: see raise_threads */
     started_at = SDL_GetTicks();
     state = VXT_STARTING;
     vxt = vxt_start(&c);
@@ -257,10 +258,14 @@ static void engine_start(void)
     atomic_store(&playing, vxt);
 }
 
+static void notice(const char *text);
+
 static void engine_stop(int keep)
 {
     if (!vxt)
         return;
+    if (keep && state == VXT_READY)
+        notice("Keeping the synth's memory ..."); /* some seconds */
     /* silent from here on: a save needs sound queued ahead, which an engine that is late never gets otherwise */
     atomic_store(&playing, NULL);
     while (atomic_load(&in_audio))
@@ -281,6 +286,7 @@ static void engine_stop(int keep)
 /* the engine's threads before the screen's and the system's (brickio's audio threads are real-time) */
 static void raise_threads(void)
 {
+    setpriority(PRIO_PROCESS, 0, -10); /* this thread: little work, but a button must not wait for the engine */
     DIR *d = opendir("/proc/self/task");
     for (struct dirent *f; d && (f = readdir(d));) {
         char p[300], name[32] = "";
@@ -376,7 +382,7 @@ static void screen_wake(void)
 /* full: the 640 x 480 picture on the whole screen; else the LCD with the picture's status line below it */
 static void present(int full)
 {
-    static int frames, fails, was_full = -1;
+    static int frames, fails, was_full = -1, owed;
     static uint32_t ui_shown[SCREEN_W * SCREEN_H], lcd_shown[VXT_LCD_W * VXT_LCD_H];
     static Uint32 shown_at;
     const int top = full ? 0 : STRIP_Y * SCREEN_W, rest = SCREEN_W * SCREEN_H - top;
@@ -384,12 +390,18 @@ static void present(int full)
     int ui_new = all || memcmp(ui + top, ui_shown + top, (size_t)rest * 4) != 0;
     int lcd_new = all || (!full && memcmp(lcd, lcd_shown, sizeof lcd) != 0);
     frames++;
-    if (!ui_new && !lcd_new)
-        return; /* the same picture: the processor is the synth's */
+    /* The same picture: the processor is the synth's. But a new one is handed over some times more, for a screen that
+     * shows what it was given only when the next one comes. */
+    owed = ui_new || lcd_new ? 3 : owed - 1;
+    if (owed < 0) {
+        owed = 0;
+        return;
+    }
     memcpy(ui_shown + top, ui + top, (size_t)rest * 4);
     memcpy(lcd_shown, lcd, sizeof lcd);
     was_full = full;
-    shown_at = SDL_GetTicks();
+    if (ui_new || lcd_new)
+        shown_at = SDL_GetTicks();
     for (int i = top; i < SCREEN_W * SCREEN_H; i++) /* opaque: MustardOS shows the alpha channel */
         ui[i] |= 0xFF000000u;
     for (int i = 0; i < VXT_LCD_W * VXT_LCD_H; i++)
@@ -423,6 +435,15 @@ static void present(int full)
         screen_wake();
     if (frames == 10 + 75 && getenv("VX_SCREEN_WAKE")) /* after the wake's second pass */
         make_screen(1), was_full = -1;
+}
+
+/* A picture for a wait during which nothing is drawn */
+static void notice(const char *text)
+{
+    gfx_clear(C_BG);
+    gfx_text((SCREEN_W - gfx_text_w(text, FONT_SMALL)) / 2, 220, text, C_FG, FONT_SMALL);
+    for (int i = 0; i < 3; i++)
+        present(1);
 }
 
 static void d_fill(int x, int y, int w, int h, unsigned c, void *ud) { (void)ud, gfx_fill(x, y, w, h, c); }
@@ -664,7 +685,7 @@ static void menu_change(int i, int d)
             vxt_set_fill(vxt, set.fill);
     }
     if (i == M_HELPERS)
-        want_sharing = (want_sharing + d + 5) % 5;
+        want_sharing = !want_sharing;
     if (i == M_STICK)
         set.pen = !set.pen;
     settings_save();
@@ -1422,7 +1443,7 @@ int main(void)
 
     test_open(getenv("VX_TEST"));
     while (!quit) {
-        Uint32 t0 = SDL_GetTicks();
+        Uint32 t0 = SDL_GetTicks(), pressed_at = 0;
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
             if (e.type == SDL_QUIT)
@@ -1436,6 +1457,8 @@ int main(void)
             ua_event(&e);
             BiEvent ev[8];
             int n = bi_event(&e, ev, 8);
+            if (n && ev[0].type != BI_EV_STICK && !pressed_at)
+                pressed_at = e.common.timestamp;
             for (int i = 0; i < n; i++)
                 if (ev[i].type == BI_EV_STICK)
                     sx[ev[i].stick] = ev[i].x, sy[ev[i].stick] = ev[i].y;
@@ -1490,6 +1513,13 @@ int main(void)
         }
         present(over || waiting);
         test_tick(over || waiting);
+        static Uint32 slowest, slow_said;
+        if (pressed_at)
+            slowest = SDL_max(slowest, SDL_GetTicks() - pressed_at);
+        if (slowest && SDL_GetTicks() - slow_said > 10000) {
+            perf_log("APP", "from a button to the picture: at most %u ms", slowest);
+            slowest = 0, slow_said = SDL_GetTicks();
+        }
         perf_frame((uint64_t)(SDL_GetTicks() - t0) * 1000);
         perf_tick();
         Uint32 spent = SDL_GetTicks() - t0, frame = 33; /* the engine draws its screen 30 times a second */
@@ -1500,12 +1530,6 @@ int main(void)
     if (atomic_load(&speed_on))
         pthread_join(speed_thread, NULL);
     release_all();
-    if (vxt && state == VXT_READY) {
-        static const char *const bye[] = {"Keeping the synth's memory ...", NULL};
-        gfx_clear(C_BG);
-        lines(220, bye);
-        present(1);
-    }
     engine_stop(1);
     midi_stop();
     ua_stop();

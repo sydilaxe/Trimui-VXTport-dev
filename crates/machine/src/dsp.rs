@@ -554,6 +554,12 @@ impl Dsp {
         self.chip.set_threaded(on)
     }
 
+    /// Whether the chip has a thread of its own.
+    #[must_use]
+    pub fn is_threaded(&self) -> bool {
+        self.chip.is_threaded()
+    }
+
     /// Time the chip's thread has worked, in nanoseconds.
     #[must_use]
     pub fn thread_busy_nanos(&self) -> u64 {
