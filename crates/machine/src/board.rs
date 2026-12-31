@@ -13,6 +13,8 @@
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
+use sh4_jit::guest_ram::GuestRam;
+
 use crate::Model;
 use crate::dmac::DmaJob;
 use crate::dsp::{Dsp, MAX_BATCH};
@@ -230,12 +232,10 @@ pub struct Board {
     /// NOR flash (area 0).
     pub flash: Flash,
     /// SDRAM (area 3).
-    #[serde(with = "serde_bytes")]
-    pub sdram: Vec<u8>,
+    pub sdram: GuestRam,
     /// Second RAM bank at area 2, `0x0800_0000..0x0C00_0000` (V-Synth XT only; empty on the
     /// V-Synth, where area 2 stays unmodelled I/O).
-    #[serde(with = "serde_bytes")]
-    pub xt_ram: Vec<u8>,
+    pub xt_ram: GuestRam,
     /// On-chip peripherals.
     pub soc: Sh7750,
     /// Backing store for devices that are not modelled yet (register file semantics). Written in
@@ -336,8 +336,8 @@ impl Board {
         Self {
             model,
             flash: Flash::new(flash),
-            sdram: vec![0; SDRAM_SIZE],
-            xt_ram: if model == Model::VSynthXt { vec![0; XT_RAM_SIZE] } else { Vec::new() },
+            sdram: GuestRam::new(SDRAM_SIZE),
+            xt_ram: if model == Model::VSynthXt { GuestRam::new(XT_RAM_SIZE) } else { GuestRam::new(0) },
             soc: Sh7750::new(),
             unmodelled: HashMap::default(),
             io_log: BTreeMap::new(),
@@ -1127,6 +1127,15 @@ impl Board {
         }
         let i = self.xt_ram_index(addr)?;
         self.xt_ram.get(i..i.checked_add(len)?)
+    }
+
+    /// The RAM banks with their physical addresses, for threads that map them too. `None` if they cannot.
+    pub(crate) fn ram_sources(&self) -> Option<Vec<(u32, sh4_jit::guest_ram::RamSource)>> {
+        let mut out = vec![(SDRAM_BASE, self.sdram.source()?)];
+        if !self.xt_ram.is_empty() {
+            out.push((XT_RAM_BASE, self.xt_ram.source()?));
+        }
+        Some(out)
     }
 
     #[inline]

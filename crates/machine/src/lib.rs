@@ -19,6 +19,8 @@ pub mod snapshot;
 pub mod uart16550;
 pub mod delta;
 pub mod video;
+pub mod esp_thread;
+pub mod par_voice;
 pub mod voice_mod;
 #[cfg(test)]
 mod lazy_tests;
@@ -121,6 +123,12 @@ pub struct Machine {
     /// Modulation of the voices from outside. `None` when off (see [`Machine::set_voice_mod`]). Transient.
     #[serde(skip)]
     voice_mod: Option<Box<voice_mod::VoiceMod>>,
+    /// Helper threads for the voices (see [`Machine::set_voice_helpers`]). Transient.
+    #[serde(skip)]
+    par_voices: Option<Box<par_voice::ParVoices>>,
+    /// Inside [`Machine::run_cycles`], the only place where the helpers work. Transient.
+    #[serde(skip)]
+    par_active: bool,
     /// How `run_unit` spent its units (profiling builds only). Transient.
     #[cfg(feature = "profiling")]
     #[serde(skip)]
@@ -213,6 +221,8 @@ impl Machine {
             hd_recorder: None,
             hd_observed_step: u64::MAX,
             voice_mod: None,
+            par_voices: None,
+            par_active: false,
             #[cfg(feature = "profiling")]
             dispatch: DispatchStats::default(),
         }
@@ -249,6 +259,56 @@ impl Machine {
         self.set_hook_stops();
     }
 
+    /// Render the V-Synth XT's voices on `helpers` more threads (see [`par_voice`]), or on none. They work in
+    /// [`Machine::run_cycles`], with the JIT and block timing on, and while no voice modulation is on. Turn it
+    /// on before the machine plays: compiled code without the stop is dropped.
+    ///
+    /// # Errors
+    /// Fails if a thread or its JIT cannot start.
+    pub fn set_voice_helpers(&mut self, helpers: usize) -> Result<(), String> {
+        if helpers != self.par_voices.as_ref().map_or(0, |p| p.helpers()) {
+            self.par_voices = None;
+            if helpers > 0 {
+                self.par_voices = Some(Box::new(par_voice::ParVoices::new(helpers)?));
+            }
+            self.set_hook_stops();
+        }
+        Ok(())
+    }
+
+    /// What the voice helpers did, and the time they worked, in nanoseconds of all of them together.
+    #[must_use]
+    pub fn voice_helper_stats(&self) -> Option<(par_voice::Stats, u64)> {
+        self.par_voices.as_ref().map(|p| (p.stats, p.busy_nanos()))
+    }
+
+    /// The CPU is at the first voice's renderer: render the step's voices with the helpers. Returns the steps
+    /// they took, or `None` if the voice is to be rendered as always.
+    fn voice_unit(&mut self) -> Option<u64> {
+        if !self.par_active || self.voice_mod.is_some() || !self.block_timing {
+            return None;
+        }
+        let par = self.par_voices.as_deref_mut()?;
+        let par_voice::Rendered { steps, cycles, last_pc, code } = par.render(&mut self.cpu, &mut self.board)?;
+        for page in code {
+            sh4::Bus::mark_code_page(&mut self.board, page);
+            if let Some(jit) = self.jit.as_deref_mut() {
+                jit.note_code_page(page);
+            }
+        }
+        self.board.pc = last_pc;
+        self.board.step = self.steps + steps - 1;
+        self.steps += steps;
+        let end = self.cycles + cycles;
+        while self.cycles < end {
+            let now = self.cycles;
+            let cap = event_cap_cached(&mut self.board, self.panel_seen, u64::MAX, now).clamp(now + 1, end);
+            self.cycles = cap;
+            self.advance_devices(now, cap);
+        }
+        Some(steps)
+    }
+
     /// The modulation of the voices, if it is on.
     pub fn voice_mod_mut(&mut self) -> Option<&mut voice_mod::VoiceMod> {
         self.voice_mod.as_deref_mut()
@@ -270,6 +330,8 @@ impl Machine {
         }
         if self.voice_mod.is_some() {
             stops.extend_from_slice(&voice_mod::pc::ALL);
+        } else if self.par_voices.is_some() {
+            stops.push(voice_mod::pc::VOICE);
         }
         if let Some(jit) = self.jit.as_mut() {
             jit.set_extra_stops(&stops);
@@ -686,9 +748,11 @@ impl Machine {
         {
             jit.set_hw_dn_scoped(true);
         }
+        self.par_active = self.jit.is_some();
         while self.cycles < target {
             self.unit(u64::MAX);
         }
+        self.par_active = false;
         if dn_guard.is_active()
             && let Some(jit) = self.jit.as_deref_mut()
         {
@@ -1036,6 +1100,11 @@ impl Machine {
             self.step_inner();
             return self.steps - before;
         }
+        if self.cpu.pc == voice_mod::pc::VOICE
+            && let Some(steps) = self.voice_unit()
+        {
+            return steps;
+        }
         let mut max_steps = max_steps;
         if self.hot.is_some() {
             // Units end on sample points, so the sampler sees the PC at every multiple.
@@ -1055,7 +1124,7 @@ impl Machine {
             }
         }
         let next = {
-            let Self { cpu, board, jit, panel_seen, cycles, stop_at, .. } = self;
+            let Self { cpu, board, jit, panel_seen, cycles, stop_at, par_voices, .. } = self;
             let Some(jit) = jit.as_deref_mut() else {
                 return 0;
             };
@@ -1063,6 +1132,9 @@ impl Machine {
             let dirty = board.take_dirty_code_pages();
             if !dirty.is_empty() {
                 jit.invalidate_pages(&dirty);
+                if let Some(par) = par_voices.as_deref_mut() {
+                    par.code_changed(&dirty);
+                }
             }
             if board.take_flash_written() {
                 jit.invalidate_all();

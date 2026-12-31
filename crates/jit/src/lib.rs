@@ -11,6 +11,7 @@ pub mod code_cache;
 mod codegen;
 mod discover;
 mod footprint;
+pub mod guest_ram;
 mod hand;
 mod inline;
 mod region;
@@ -1217,6 +1218,14 @@ impl Jit {
                     self.stats.async_cancelled += 1;
                 }
             }
+        }
+    }
+
+    /// Another JIT compiled code from the RAM page at physical address `phys`: stores into it take the full
+    /// check from now on, as if it held code of this one.
+    pub fn note_code_page(&mut self, phys: u32) {
+        if let Some(ram) = self.ram.as_mut() {
+            ram.mark_code_page(phys >> 12);
         }
     }
 
