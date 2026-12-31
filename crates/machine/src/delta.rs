@@ -270,6 +270,16 @@ pub fn inspect(delta: &[u8]) -> Result<DeltaInfo, DeltaError> {
     parse_header(delta).map(|(info, _)| info)
 }
 
+/// Whether a delta is all there: a file cut short, or with a hole, is not. It is not applied, so what it
+/// describes may still not fit this build.
+#[must_use]
+pub fn intact(delta: &[u8]) -> bool {
+    let Ok((_, body_at)) = parse_header(delta) else { return false };
+    let Some(body) = delta.get(body_at..) else { return false };
+    let mut stream = ZlibDecoder::new(body);
+    io::copy(&mut stream, &mut io::sink()).is_ok() && stream.total_in() as usize == body.len()
+}
+
 impl Machine {
     /// The state as the bytes a snapshot holds before compression: this machine's encoding,
     /// then its DSP's. Two machines in the same state give the same bytes.

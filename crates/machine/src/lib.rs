@@ -19,6 +19,7 @@ pub mod snapshot;
 pub mod uart16550;
 pub mod delta;
 pub mod video;
+pub use sh4_jit::cores;
 pub mod esp_thread;
 pub mod par_voice;
 pub mod voice_mod;

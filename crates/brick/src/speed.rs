@@ -56,12 +56,15 @@ fn measure(m: &mut Machine, ms: u64) -> String {
     let (wall, cpu, after) = (wall.elapsed().as_secs_f64(), thread_seconds() - cpu, look(m));
     let per_second = 1e3 / ms as f64;
     format!(
-        "machine {:4.0} (cpu {:4.0})  helpers {:4.0}  effects {:4.0}  voices {:.1}",
+        "machine {:4.0} (cpu {:4.0})  helpers {:4.0}  effects {:4.0}  voices {:.1}  handing {:3.0}  waiting {:3.0}  own {:.1}",
         wall * 1e3 * per_second,
         cpu * 1e3 * per_second,
         (after.1 - before.1) * per_second,
         (after.2 - before.2) * per_second,
         (after.0.voices - before.0.voices) as f64 / (after.0.batches - before.0.batches).max(1) as f64,
+        (after.0.handing_nanos - before.0.handing_nanos) as f64 / 1e6 * per_second,
+        (after.0.waiting_nanos - before.0.waiting_nanos) as f64 / 1e6 * per_second,
+        (after.0.own - before.0.own) as f64 / (after.0.batches - before.0.batches).max(1) as f64,
     )
 }
 
@@ -71,6 +74,7 @@ fn one(snap: &Path, hash: &str, helpers: usize, effects: bool, long: bool, say: 
     m.idle_skip = true;
     m.set_block_timing(true);
     m.enable_jit()?;
+    machine::cores::place(machine::cores::Role::Machine(helpers, effects));
     m.set_voice_helpers(helpers)?;
     m.board.dsp_enabled = true;
     m.board.dsp.set_engine(DspEngine::Native);
@@ -115,7 +119,8 @@ pub unsafe extern "C" fn vxt_speed_test(
 ) -> c_int {
     // SAFETY: the caller's promise.
     let (Some(package), Some(cache_dir)) = (unsafe { text(package) }, unsafe { text(cache_dir) }) else { return -1 };
-    let ways = [(0, false), (0, true)];
+    machine::cores::enable();
+    let ways = [(0, true), (1, true), (2, true)];
     let mut done = 0;
     let say = |line: &str, done: usize| {
         let mut line = line.to_owned();
@@ -133,7 +138,7 @@ pub unsafe extern "C" fn vxt_speed_test(
     for (helpers, effects) in ways {
         let own = if effects { "the effects on their own" } else { "the effects with the machine" };
         say(&format!("{helpers} voice helpers, {own}:"), done);
-        if let Err(e) = one(&snap, &hash, helpers, effects, helpers == 0 && effects, &mut |line| say(line, done)) {
+        if let Err(e) = one(&snap, &hash, helpers, effects, helpers < 2, &mut |line| say(line, done)) {
             say(&e, done);
             return -1;
         }

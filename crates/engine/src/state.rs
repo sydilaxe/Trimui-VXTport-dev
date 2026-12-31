@@ -1255,7 +1255,9 @@ fn delta_reason(e: DeltaError) -> String {
 /// Give a machine the threads the options ask for. A state does not keep them, so a booted machine and a
 /// restored one both need this.
 pub(crate) fn set_threads(m: &mut Machine, opts: &Options) -> Result<(), String> {
-    m.set_voice_helpers(if opts.jit { opts.voice_helpers } else { 0 }).map_err(|e| format!("the voice threads: {e}"))?;
+    let helpers = if opts.jit { opts.voice_helpers } else { 0 };
+    machine::cores::place(machine::cores::Role::Machine(helpers, opts.dsp_thread));
+    m.set_voice_helpers(helpers).map_err(|e| format!("the voice threads: {e}"))?;
     m.board.dsp.set_threaded(opts.dsp_thread).map_err(|e| format!("the effects thread: {e}"))
 }
 

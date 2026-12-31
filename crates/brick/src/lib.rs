@@ -8,7 +8,7 @@ mod speed;
 use std::cell::UnsafeCell;
 use std::ffi::{CStr, c_char, c_int};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, PoisonError};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
@@ -56,6 +56,8 @@ pub struct Vxt {
     fill: AtomicUsize,
     /// Worker time and frames at the last look, and the load then.
     load: Mutex<(u64, u64, c_int)>,
+    /// The folder the next exported project goes to.
+    export_to: Mutex<Option<PathBuf>>,
 }
 
 /// # Safety
@@ -83,6 +85,45 @@ unsafe fn put(out: *mut c_char, n: c_int, s: &str) {
         std::ptr::copy_nonoverlapping(s.as_ptr(), out.cast(), end);
         out.add(end).write(0);
     }
+}
+
+fn state_backup(path: &str) -> String {
+    format!("{path}.bak")
+}
+
+/// The saved state, or the one before it if that file is damaged or missing.
+fn read_state(path: &str) -> Option<Vec<u8>> {
+    let good = |p: &str| std::fs::read(p).ok().filter(|b| machine::delta::intact(b));
+    good(path).or_else(|| {
+        let older = good(&state_backup(path));
+        if older.is_none() && !Path::new(path).exists() {
+            return None; // the first start
+        }
+        eprintln!("{path} is damaged or missing: {}", if older.is_some() { "the save before it is used" } else { "no older save" });
+        older
+    })
+}
+
+/// Save a state so that at any moment, also when the power goes, a whole one is on the card.
+fn write_state(path: &str, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let part = format!("{path}.part");
+    let mut f = std::fs::File::create(&part)?;
+    f.write_all(bytes)?;
+    f.sync_all()?;
+    drop(f);
+    // A damaged one must not take the place of the good one before it.
+    if std::fs::read(path).is_ok_and(|b| machine::delta::intact(&b)) {
+        std::fs::rename(path, state_backup(path))?;
+    }
+    std::fs::rename(&part, path)?;
+    // The names, too. Not every system lets a folder be opened for this.
+    if let Some(folder) = Path::new(path).parent()
+        && let Ok(folder) = std::fs::File::open(folder)
+    {
+        let _ = folder.sync_all();
+    }
+    Ok(())
 }
 
 fn to_c(n: usize) -> c_int {
@@ -115,14 +156,15 @@ pub unsafe extern "C" fn vxt_start(c: *const VxtConfig) -> *mut Vxt {
             preroll_frames: MAX_FILL,
             ..Options::default()
         },
-        restore: state.and_then(|p| std::fs::read(p).ok()),
+        restore: state.and_then(read_state),
         pc_card: card.map(PathBuf::from),
         ..Config::new(package, cache)
     };
+    machine::cores::enable();
     let Ok(mut engine) = Engine::start(config) else { return std::ptr::null_mut() };
     let Some(port) = engine.take_audio() else { return std::ptr::null_mut() };
     engine.set_framebuffer_enabled(true);
-    let v = Vxt { engine, port: UnsafeCell::new(port), fill: AtomicUsize::new(fill), load: Mutex::new((0, 0, 0)) };
+    let v = Vxt { engine, port: UnsafeCell::new(port), fill: AtomicUsize::new(fill), load: Mutex::new((0, 0, 0)), export_to: Mutex::default() };
     Box::into_raw(Box::new(v))
 }
 
@@ -278,6 +320,15 @@ pub unsafe extern "C" fn vxt_dial(v: *const Vxt, steps: c_int) {
 /// # Safety
 /// `v` came from [`vxt_start`].
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn vxt_knob(v: *const Vxt, knob: c_int, value: c_int) {
+    let input = PanelInput::Knob { knob: knob.clamp(0, 7) as u8, value: value.clamp(0, 127) as u8 };
+    // SAFETY: the caller's promise.
+    unsafe { &*v }.engine.send_panel_input(input);
+}
+
+/// # Safety
+/// `v` came from [`vxt_start`].
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn vxt_touch(v: *const Vxt, x: c_int, y: c_int, down: c_int) {
     let input = PanelInput::Touch { x: x.clamp(0, 319) as u16, y: y.clamp(0, 239) as u16, down: down != 0 };
     // SAFETY: the caller's promise.
@@ -339,12 +390,28 @@ pub unsafe extern "C" fn vxt_load_project(v: *const Vxt, dir: *const c_char) -> 
     c_int::from(v.engine.run_flow(FlowRequest::LoadProject { files, discard_unsaved: true }))
 }
 
+/// Save the project in the synth and as the folder `dir`.
+///
 /// # Safety
-/// `v` came from [`vxt_start`].
+/// `v` came from [`vxt_start`]; `dir` is a C string.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn vxt_save_project(v: *const Vxt) -> c_int {
+pub unsafe extern "C" fn vxt_save_project(v: *const Vxt, dir: *const c_char) -> c_int {
     // SAFETY: the caller's promise.
-    c_int::from(unsafe { &*v }.engine.run_flow(FlowRequest::SaveProject))
+    let (v, dir) = unsafe { (&*v, text(dir)) };
+    let Some(dir) = dir else { return 0 };
+    *v.export_to.lock().unwrap_or_else(PoisonError::into_inner) = Some(PathBuf::from(dir));
+    c_int::from(v.engine.run_flow(FlowRequest::SaveProject) && v.engine.run_flow(FlowRequest::ExportProject { save_first: false }))
+}
+
+/// Write an exported project as the folder `dir`, whole or not at all. One of that name is left alone.
+fn write_project(export: &vxt_engine::disk::Export, dir: &Path) -> std::io::Result<()> {
+    let part = dir.with_extension("part");
+    let _ = std::fs::remove_dir_all(&part);
+    export.write_to(&part)?;
+    if dir.exists() {
+        return Err(std::io::ErrorKind::AlreadyExists.into());
+    }
+    std::fs::rename(&part, dir)
 }
 
 /// # Safety
@@ -402,7 +469,18 @@ fn flow_text(reply: &FlowReply) -> String {
 pub unsafe extern "C" fn vxt_result(v: *const Vxt, out: *mut c_char, n: c_int, ok: *mut c_int) -> c_int {
     // SAFETY: the caller's promise.
     let v = unsafe { &*v };
-    let flow = || v.engine.take_flow_result().map(|r| r.map(|r| flow_text(&r)).map_err(|e| e.to_string()));
+    let flow = || {
+        v.engine.take_flow_result().map(|r| match r {
+            Ok(FlowReply::Exported { export, .. }) => {
+                let dir = v.export_to.lock().unwrap_or_else(PoisonError::into_inner).take().unwrap_or_default();
+                match write_project(&export, &dir) {
+                    Ok(()) => Ok(format!("saved as {}", dir.display())),
+                    Err(e) => Err(format!("the project is in the synth, but not in {}: {e}", dir.display())),
+                }
+            }
+            r => r.map(|r| flow_text(&r)).map_err(|e| e.to_string()),
+        })
+    };
     let card = || {
         v.engine.take_card_result().map(|r| match r {
             Ok(CardFileReply::Created { path, .. }) => Ok(format!("card {} made and inserted", name_of(&path))),
@@ -443,12 +521,43 @@ pub unsafe extern "C" fn vxt_save_state(v: *const Vxt, path: *const c_char, out:
     let (v, path) = unsafe { (&*v, text(path)) };
     let Some(path) = path else { return -1 };
     let saved = v.engine.request_state(Duration::from_secs(30)).map_err(|e| e.to_string()).and_then(|bytes| {
-        // Written whole before it takes the old one's place.
-        let part = format!("{path}.part");
-        std::fs::write(&part, bytes).and_then(|()| std::fs::rename(&part, path)).map_err(|e| e.to_string())
+        write_state(path, &bytes).map_err(|e| e.to_string())
     });
     let Err(why) = saved else { return 0 };
     // SAFETY: the caller's promise.
     unsafe { put(out, n, &why) };
     -1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_damaged_save_leaves_the_one_before_it() {
+        let m = machine::Machine::new(vec![0; 0x20000], machine::Model::VSynthXt, None);
+        let base = m.payload();
+        let one = m.state_delta(&base, "pkg");
+        let two = m.state_delta(&base[..base.len() / 2], "pkg");
+        assert!(one != two && machine::delta::intact(&one) && machine::delta::intact(&two));
+        let dir = std::env::temp_dir().join(format!("vxt-brick-save-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a folder");
+        let path = dir.join("s.vxs").to_string_lossy().into_owned();
+        write_state(&path, &one).expect("saved");
+        write_state(&path, &two).expect("saved");
+        assert_eq!(read_state(&path).as_ref(), Some(&two));
+        // Cut short, a hole at its end, gone.
+        let mut hole = two.clone();
+        let half = hole.len() / 2;
+        hole[half..].fill(0);
+        for bad in [&two[..half], &hole, &[]] {
+            std::fs::write(&path, bad).expect("written");
+            assert_eq!(read_state(&path).as_ref(), Some(&one));
+        }
+        // The next save keeps the good one behind it, not the damaged one.
+        write_state(&path, &two).expect("saved");
+        std::fs::remove_file(&path).expect("removed");
+        assert_eq!(read_state(&path).as_ref(), Some(&one));
+        std::fs::remove_dir_all(&dir).expect("removed");
+    }
 }

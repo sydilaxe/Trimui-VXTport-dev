@@ -27,8 +27,11 @@ straight to a USB interface through [brickio](lib/brickio), with no host, plugin
 | L3 | PREVIEW | |
 | Left stick | pitch bend, up: modulation | the same |
 | Right stick | a pen on the synth's screen, R3 touches | the same |
-| F2 | right stick: pen, or the Time Trip pad | |
+| F2 | right stick: pen, the eight knobs, or the Time Trip pad | |
 | MENU | tap: the app's menu; hold: audio settings | the same |
+
+As *knobs* the right stick picks one of the eight by the red number on the screen (left/right) and turns it (up/down).
+They work on the main page, too. The first turn of a knob may jump: the synth does not say where its value was.
 
 The line at the bottom shows the last message, the main engine thread's load in percent of real time, and how many
 times the sound was late.
@@ -44,6 +47,8 @@ modulation, aftertouch, program changes and MIDI clock go to the synth too.
 - **Import samples**: WAV and AIFF files from any folder: one, the marked ones or all.
 - **Load a project**: a V-Synth project, the whole `Name.prj` folder with `Patch` and `Wave` in it. Copy it into
   `MUOS/application/VXTBrick/projects/`, or pick it from any other folder. It replaces all patches and samples in memory.
+  Use the app's menu for this (tap MENU): the synth's own DISK screens see its inner disk and the CompactFlash image,
+  not the Brick's folders.
 - **CompactFlash**: insert a card image (`.img`), make a new one of 128 MB, or eject it. The files are in `cards/`. Changes
   are written back to the image, so keep a copy of an image of a real card.
 - **System**: V-Synth, VC-1 (D-50) or VC-2 (Vocal Designer). Each keeps its own memory.
@@ -51,14 +56,16 @@ modulation, aftertouch, program changes and MIDI clock go to the synth too.
 - **Latency**: how much sound is kept ready ahead, on top of the interface's own buffer. Lower it until it crackles.
 - **Forget the synth's memory**: start from the system's fresh state.
 
-The synth's memory (patches, samples, the screen it was on) is kept when you quit. Use *Save project*, and a card, for
+The synth's memory (patches, samples, the screen it was on) is kept when you quit. Use *Save project as*, which also
+writes the project as a folder into `projects/`, or a card, for
 what you want to keep for good.
 
 ## Is it fast enough?
 
 Play, and look at the numbers at the bottom right: the percent must stay below 100, and `drops` should stay still.
 *Engine threads* in the menu sets how the engine shares its work between the cores; the engine restarts when you
-leave the menu. *Two* gives the effects a thread of their own.
+leave the menu. *Two* gives the effects a thread of their own,
+*three* and *four* share the voices out as well: on trial.
 *Speed test* writes `speed.txt` in the app's folder. `log.txt` there has the details of the last run, `sysinfo.txt` the state of the
 system. On the first Brick Pro tried, the speed test needed 53 % of real time in silence, 78 % for
 four notes of the first patch and 142 % for four of the third: heavy patches still drop.

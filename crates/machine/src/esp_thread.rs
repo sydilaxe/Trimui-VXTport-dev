@@ -135,7 +135,10 @@ impl ChipCell {
             self.shared.stop.store(false, Ordering::Release);
             self.shared.asleep.store(false, Ordering::SeqCst);
             let shared = self.shared.clone();
-            let thread = std::thread::Builder::new().name("vxt-esp".into()).spawn(move || serve(&shared))?;
+            let thread = std::thread::Builder::new().name("vxt-esp".into()).spawn(move || {
+                crate::cores::place(crate::cores::Role::Effects);
+                serve(&shared);
+            })?;
             let late = std::iter::repeat_n(FrameOut::default(), DELAY).collect();
             self.remote = Some(Remote { thread: Some(thread), late, unseen: 0 });
         }

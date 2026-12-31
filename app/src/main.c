@@ -73,8 +73,8 @@ static void settings_load(void)
         *v++ = 0;
         if (!strcmp(line, "system")) set.system = atoi(v);
         if (!strcmp(line, "fill")) set.fill = atoi(v);
-        if (!strcmp(line, "pen")) set.pen = atoi(v);
-        if (!strcmp(line, "threads")) set.sharing = atoi(v) != 0;
+        if (!strcmp(line, "pen")) set.pen = SDL_max(0, SDL_min(2, atoi(v)));
+        if (!strcmp(line, "threads")) set.sharing = SDL_max(0, SDL_min(3, atoi(v)));
         if (!strcmp(line, "samples") && *v) snprintf(set.samples, sizeof set.samples, "%s", v);
         if (!strcmp(line, "cards") && *v) snprintf(set.cards, sizeof set.cards, "%s", v);
         if (!strcmp(line, "projects") && *v) snprintf(set.projects, sizeof set.projects, "%s", v);
@@ -235,7 +235,9 @@ static int find_package(int *sit)
     return found;
 }
 
-static const char *const sharing_names[] = {"one", "two (faster)"};
+enum { STICK_PAD, STICK_PEN, STICK_KNOBS }; /* what the right stick is: set.pen */
+static const char *const stick_names[] = {"Time Trip pad", "pen on the screen", "the eight knobs"};
+static const char *const sharing_names[] = {"one", "two", "three (trial)", "four (trial)"};
 static const char *const system_names[] = {"V-Synth", "VC-1 (D-50)", "VC-2 (Vocal Designer)"};
 
 static void state_path(char *out, int n) { snprintf(out, (size_t)n, "cache/state-%d.vxs", set.system); }
@@ -245,7 +247,7 @@ static void engine_start(void)
     char st[64];
     state_path(st, sizeof st);
     mkdir("cache", 0755);
-    VxtConfig c = {.package = package, .cache_dir = "cache", .state = access(st, R_OK) == 0 ? st : NULL,
+    VxtConfig c = {.package = package, .cache_dir = "cache", .state = st, /* there or not: the save before it may be */
                    .card = access(set.card, R_OK) == 0 ? set.card : NULL, .system = set.system,
                    .voice_helpers = env_int("VX_HELPERS", set.sharing - 1), .fill = set.fill};
     was_ready = 0;
@@ -483,7 +485,7 @@ static void backdrop(void)
 
 /* ================================================================ lists: the menu and the file browser */
 enum { PAGE_SYNTH, PAGE_MENU, PAGE_FILES };
-static int page = PAGE_SYNTH, quit, naming_card;
+static int page = PAGE_SYNTH, quit, naming_card, naming_project;
 /* What the menu shows for the two choices that need a restart of the engine: it takes seconds, so it comes once,
  * when the menu is left (menu_leave) */
 static int want_system, want_sharing;
@@ -494,7 +496,7 @@ static Uint32 fresh_asked;
 
 static void menu_row(int i, char *l, char *v, int n)
 {
-    static const char *const names[M_COUNT] = {"Import samples ...", "Load a project (.prj) ...", "Save project", "Insert a CompactFlash image ...",
+    static const char *const names[M_COUNT] = {"Import samples ...", "Load a project (.prj) ...", "Save project as ...", "Insert a CompactFlash image ...",
         "New CompactFlash image ...", "Eject the card", "System", "Latency", "Engine threads", "Right stick", "Audio settings ...",
         "Speed test (2 minutes)", "Forget the synth's memory", "Quit"};
     snprintf(l, (size_t)n, "%s", names[i]);
@@ -506,7 +508,7 @@ static void menu_row(int i, char *l, char *v, int n)
     if (i == M_HELPERS)
         snprintf(v, (size_t)n, "< %s >", sharing_names[want_sharing]);
     if (i == M_STICK)
-        snprintf(v, (size_t)n, "< %s >", set.pen ? "pen on the screen" : "Time Trip pad");
+        snprintf(v, (size_t)n, "< %s >", stick_names[set.pen]);
     if (i == M_EJECT) {
         const char *s = strrchr(set.card, '/');
         snprintf(v, (size_t)n, "%.60s", set.card[0] ? (s ? s + 1 : set.card) : "no card");
@@ -530,6 +532,18 @@ static int by_name(const void *a, const void *b)
 {
     const FileRow *x = a, *y = b;
     return x->dir != y->dir ? y->dir - x->dir : strcasecmp(x->name, y->name);
+}
+
+/* a project folder without ".prj" at its end */
+static int is_project(const char *dir)
+{
+    int found = 0;
+    DIR *d = opendir(dir);
+    for (struct dirent *f; d && (f = readdir(d));)
+        found |= !strcasecmp(f->d_name, "patch");
+    if (d)
+        closedir(d);
+    return found;
 }
 
 static void files_list(const char *dir)
@@ -556,7 +570,7 @@ static void files_list(const char *dir)
         snprintf(p, sizeof p, "%s/%s", real, f->d_name);
         if (stat(p, &st) != 0)
             continue;
-        int project = picking == PICK_PROJECT && S_ISDIR(st.st_mode) && has_ext(f->d_name, prj); /* picked whole */
+        int project = picking == PICK_PROJECT && S_ISDIR(st.st_mode) && (has_ext(f->d_name, prj) || is_project(p)); /* picked whole */
         if (!S_ISDIR(st.st_mode) && (picking == PICK_PROJECT || !has_ext(f->d_name, picking == PICK_CARD ? cards : audio)))
             continue;
         FileRow *r = &files[nfiles++];
@@ -685,9 +699,9 @@ static void menu_change(int i, int d)
             vxt_set_fill(vxt, set.fill);
     }
     if (i == M_HELPERS)
-        want_sharing = !want_sharing;
+        want_sharing = (want_sharing + d + 4) % 4;
     if (i == M_STICK)
-        set.pen = !set.pen;
+        set.pen = (set.pen + d + 3) % 3;
     settings_save();
 }
 
@@ -952,11 +966,16 @@ static void menu_button(int b)
     switch (i) {
     case M_SAMPLES: files_open(PICK_SAMPLES); break;
     case M_LOAD: files_open(PICK_PROJECT); break;
-    case M_SAVE: vxt_save_project(vxt), say(0, "saving the project ..."), page = PAGE_SYNTH; break;
+    case M_SAVE: {
+        NpOpen o = {.title = "PROJECT NAME", .name = "PROJECT1"};
+        naming_project = 1, naming_card = 0;
+        np_open(&o);
+        break;
+    }
     case M_CARD: files_open(PICK_CARD); break;
     case M_NEWCARD: {
         NpOpen o = {.title = "NEW CARD, 128 MB", .name = "CARD1"};
-        naming_card = 1;
+        naming_card = 1, naming_project = 0;
         np_open(&o);
         break;
     }
@@ -971,6 +990,8 @@ static void menu_button(int b)
             char st[64];
             state_path(st, sizeof st);
             engine_stop(0);
+            unlink(st);
+            strcat(st, ".bak"); /* the save before it */
             unlink(st);
             engine_start();
             page = PAGE_SYNTH;
@@ -991,6 +1012,22 @@ static void card_named(void)
     snprintf(p, sizeof p, "cards/%s.img", name);
     if (vxt && vxt_card_create(vxt, p, 128))
         say(0, "making %s.img ...", name);
+    page = PAGE_SYNTH;
+}
+
+static void project_named(void)
+{
+    char name[NP_NAME_MAX + 1], none[NP_NAME_MAX + 1], p[PATHN];
+    int folder;
+    np_result(name, sizeof name, &folder, none, sizeof none);
+    mkdir("projects", 0755);
+    snprintf(p, sizeof p, "projects/%s.prj", name);
+    if (access(p, F_OK) == 0)
+        say(1, "%s.prj is there already: choose another name", name);
+    else if (vxt && vxt_save_project(vxt, p)) {
+        snprintf(set.projects, sizeof set.projects, "projects");
+        say(0, "saving the project ...");
+    }
     page = PAGE_SYNTH;
 }
 
@@ -1128,13 +1165,14 @@ static void synth_button(int b, int down)
         return;
     }
     if (b == BI_F2) {
-        set.pen = !set.pen;
+        set.pen = (set.pen + 1) % 3;
         settings_save();
-        say(0, set.pen ? "right stick: pen, click to touch" : "right stick: Time Trip pad");
+        say(0, set.pen == STICK_PEN ? "right stick: pen, click to touch" : set.pen == STICK_PAD ? "right stick: Time Trip pad"
+            : "right stick: knobs. left/right: which, up/down: turn");
         return;
     }
     if (b == BI_R3) {
-        if (set.pen)
+        if (set.pen == STICK_PEN)
             pen(1);
         return;
     }
@@ -1161,6 +1199,33 @@ static void synth_button(int b, int down)
 }
 
 /* the sticks: left bends and modulates; right moves the pen or the Time Trip pad. Sent when a value changes */
+/* The knobs under the screen, by their red numbers on it. The synth is told a knob's place, not its steps, and does
+ * not say where its value is: each starts in the middle, so the first turn may jump. */
+static void knob_stick(void)
+{
+    static float at[8] = {64, 64, 64, 64, 64, 64, 64, 64};
+    static int knob;
+    static Uint32 last, next;
+    Uint32 now = SDL_GetTicks();
+    float x = sx[1], y = sy[1], step = 0.15f * (float)SDL_min(now - last, 100u); /* end to end in under a second */
+    last = now;
+    if (fabsf(x) < 0.5f)
+        next = 0;
+    else if (fabsf(x) > fabsf(y) && now >= next) {
+        next = now + (next ? 200 : 350);
+        knob = (knob + (x > 0 ? 1 : 7)) % 8;
+        say(0, "knob %d", knob + 1);
+    }
+    if (y == 0.f || fabsf(x) > fabsf(y))
+        return;
+    int was = (int)at[knob];
+    at[knob] = SDL_max(0.f, SDL_min(127.f, at[knob] + y * fabsf(y) * step));
+    if ((int)at[knob] != was) {
+        vxt_knob(vxt, knob, (int)at[knob]);
+        say(0, "knob %d: %d", knob + 1, (int)at[knob]);
+    }
+}
+
 static void sticks(void)
 {
     static int bend = 8192, mod, px = 64, py = 64;
@@ -1170,7 +1235,11 @@ static void sticks(void)
         bend = b, ui_midi(0xE0, b & 127, b >> 7);
     if (m != mod)
         mod = m, ui_midi(0xB0, 1, m);
-    if (set.pen) {
+    if (set.pen == STICK_KNOBS) {
+        knob_stick();
+        return;
+    }
+    if (set.pen == STICK_PEN) {
         static Uint32 last;
         Uint32 now = SDL_GetTicks();
         float step = 0.2f * (float)SDL_min(now - last, 100u); /* 200 LCD pixels a second at full tilt */
@@ -1195,7 +1264,7 @@ static void draw_pen(void)
     static Uint32 moved;
     if (sx[1] != 0.f || sy[1] != 0.f || pen_down)
         moved = SDL_GetTicks() + 2500;
-    if (!set.pen || SDL_GetTicks() > moved)
+    if (set.pen != STICK_PEN || SDL_GetTicks() > moved)
         return;
     for (int d = -5; d <= 5; d++) {
         int x = (int)pen_x, y = (int)pen_y;
@@ -1321,8 +1390,10 @@ static void button(int b, int down)
         int r = np_of(b) >= 0 ? np_button(np_of(b)) : NP_OPEN;
         if (r == NP_SAVED && naming_card)
             card_named();
+        if (r == NP_SAVED && naming_project)
+            project_named();
         if (r != NP_OPEN)
-            naming_card = 0;
+            naming_card = naming_project = 0;
     } else if (page == PAGE_MENU)
         menu_button(b);
     else if (page == PAGE_FILES)

@@ -55,6 +55,7 @@ void vxt_midi(Vxt *v, const uint8_t *bytes, int n, int frame);
 int vxt_lcd(const Vxt *v, uint32_t out[VXT_LCD_W * VXT_LCD_H]);
 void vxt_switch(const Vxt *v, int sw, int down);
 void vxt_dial(const Vxt *v, int steps);
+void vxt_knob(const Vxt *v, int knob, int value); /* 0 to 7, one less than its number on the screen; 0 to 127 */
 void vxt_touch(const Vxt *v, int x, int y, int down);
 /* the 0..127 controllers a rack lacks: C1, C2, Time Trip pad X and Y, D Beam. The CC number to send for each */
 int vxt_controller_cc(int which);
@@ -63,7 +64,8 @@ int vxt_controller_cc(int which);
 int vxt_import(const Vxt *v, const char *const *paths, int n); /* WAV and AIFF files, as samples */
 /* a V-Synth project, a folder "Name.prj" with Patch/ and Wave/ in it; every patch and sample in memory is replaced */
 int vxt_load_project(const Vxt *v, const char *dir);
-int vxt_save_project(const Vxt *v);
+/* in the synth and as the folder dir ("projects/Name.prj"), which must not exist */
+int vxt_save_project(const Vxt *v, const char *dir);
 int vxt_card_insert(const Vxt *v, const char *path);
 int vxt_card_create(const Vxt *v, const char *path, int megabytes);
 int vxt_card_eject(const Vxt *v);

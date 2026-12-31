@@ -41,6 +41,9 @@ const PRIVATE: usize = 3;
 const MAX_CYCLES: u64 = 2_000_000;
 /// Looks at the queue before an idle helper sleeps.
 const SPINS: u32 = 1000;
+/// On cores of its own (see `cores`) a helper stays awake this long, more than a step of the OS: to be woken
+/// costs more than a voice.
+const AWAKE: std::time::Duration = std::time::Duration::from_millis(3);
 
 const FREE: u8 = 0;
 const READY: u8 = 1;
@@ -59,6 +62,9 @@ pub struct Stats {
     pub own: u64,
     /// Voices that had to be rendered on the machine's bus.
     pub failed: u64,
+    /// Time the machine's thread took to hand voices out, and to wait for the helpers, in nanoseconds.
+    pub handing_nanos: u64,
+    pub waiting_nanos: u64,
 }
 
 /// The state all voices of one step start from.
@@ -167,6 +173,7 @@ impl ParVoices {
                 .name(format!("vxt-voice-{}", i + 1))
                 .spawn(move || match Helper::new() {
                     Ok(mut helper) => {
+                        crate::cores::place(crate::cores::Role::Voice(i));
                         let _ = ready.send(Ok(()));
                         helper.serve(&shared);
                     }
@@ -202,7 +209,9 @@ impl ParVoices {
     /// The CPU is about to run the renderer of a voice ([`pc::VOICE`]). If more follow, render them all and
     /// leave the CPU where the last call returns to.
     pub(crate) fn render(&mut self, cpu: &mut Cpu, board: &mut Board) -> Option<Rendered> {
+        let start = std::time::Instant::now();
         let n = self.hand_out(cpu, board)?;
+        self.stats.handing_nanos += start.elapsed().as_nanos() as u64;
         self.stats.batches += 1;
         self.stats.voices += n as u64;
         let jobs = &self.shared.jobs[..n];
@@ -218,7 +227,9 @@ impl ParVoices {
             *s = f32::from_le_bytes(*b);
         }
         for job in jobs {
+            let start = std::time::Instant::now();
             let ok = wait(job) == DONE;
+            self.stats.waiting_nanos += start.elapsed().as_nanos() as u64;
             job.state.store(FREE, Ordering::Release);
             let mut work = lock(&job.work);
             if !ok {
@@ -371,14 +382,19 @@ impl Helper {
 
     fn serve(&mut self, shared: &Shared) {
         let mut idle = 0u32;
+        let mut last = std::time::Instant::now();
+        let stay = crate::cores::enabled();
         while !shared.stop.load(Ordering::Acquire) {
             let job = claim(&shared.jobs);
             let Some(job) = job else {
                 idle += 1;
                 if idle < SPINS / JOBS as u32 {
                     std::hint::spin_loop();
+                } else if stay && last.elapsed() < AWAKE {
+                    idle = 0;
                 } else {
                     std::thread::park();
+                    last = std::time::Instant::now();
                     idle = 0;
                 }
                 continue;
@@ -387,6 +403,7 @@ impl Helper {
             let start = std::time::Instant::now();
             self.work(shared, job);
             shared.busy_nanos.fetch_add(start.elapsed().as_nanos() as u64, Ordering::Relaxed);
+            last = std::time::Instant::now();
         }
     }
 
