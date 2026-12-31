@@ -10,6 +10,7 @@
 #include <SDL2/SDL.h>
 #include <dirent.h>
 #include <limits.h>
+#include <malloc.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdatomic.h>
@@ -258,6 +259,10 @@ static void engine_stop(int keep)
 {
     if (!vxt)
         return;
+    /* silent from here on: a save needs sound queued ahead, which an engine that is late never gets otherwise */
+    atomic_store(&playing, NULL);
+    while (atomic_load(&in_audio))
+        SDL_Delay(1);
     if (keep && state == VXT_READY) {
         char st[64], why[200] = "";
         state_path(st, sizeof st);
@@ -267,9 +272,6 @@ static void engine_stop(int keep)
         if (bad)
             say(1, "the synth's memory was not kept: %s", why);
     }
-    atomic_store(&playing, NULL);
-    while (atomic_load(&in_audio))
-        SDL_Delay(1);
     vxt_stop(vxt);
     vxt = NULL;
 }
@@ -372,35 +374,53 @@ static void screen_wake(void)
 /* full: the 640 x 480 picture on the whole screen; else the LCD with the picture's status line below it */
 static void present(int full)
 {
-    static int frames, fails;
-    for (int i = 0; i < SCREEN_W * SCREEN_H; i++) /* opaque: MustardOS shows the alpha channel */
+    static int frames, fails, was_full = -1;
+    static uint32_t ui_shown[SCREEN_W * SCREEN_H], lcd_shown[VXT_LCD_W * VXT_LCD_H];
+    static Uint32 shown_at;
+    const int top = full ? 0 : STRIP_Y * SCREEN_W, rest = SCREEN_W * SCREEN_H - top;
+    int all = screen_reset || full != was_full || frames < 200 || SDL_GetTicks() - shown_at > 1000;
+    int ui_new = all || memcmp(ui + top, ui_shown + top, (size_t)rest * 4) != 0;
+    int lcd_new = all || (!full && memcmp(lcd, lcd_shown, sizeof lcd) != 0);
+    frames++;
+    if (!ui_new && !lcd_new)
+        return; /* the same picture: the processor is the synth's */
+    memcpy(ui_shown + top, ui + top, (size_t)rest * 4);
+    memcpy(lcd_shown, lcd, sizeof lcd);
+    was_full = full;
+    shown_at = SDL_GetTicks();
+    for (int i = top; i < SCREEN_W * SCREEN_H; i++) /* opaque: MustardOS shows the alpha channel */
         ui[i] |= 0xFF000000u;
     for (int i = 0; i < VXT_LCD_W * VXT_LCD_H; i++)
         lcd[i] |= 0xFF000000u;
     if (screen_reset)
         make_screen(screen_reset == 2), screen_reset = 0;
+    was_full = full;
     int bad = !ren || !tex_ui || !tex_lcd;
     if (!bad) {
         SDL_SetRenderDrawColor(ren, C_BG >> 16, (C_BG >> 8) & 255, C_BG & 255, 255);
         SDL_RenderClear(ren);
-        bad |= SDL_UpdateTexture(tex_ui, NULL, ui, SCREEN_W * 4) < 0;
+        if (ui_new) {
+            SDL_Rect part = {0, top / SCREEN_W, SCREEN_W, rest / SCREEN_W};
+            bad |= SDL_UpdateTexture(tex_ui, &part, ui + top, SCREEN_W * 4) < 0;
+        }
         if (full)
             bad |= SDL_RenderCopy(ren, tex_ui, NULL, NULL) < 0;
         else {
             SDL_Rect screen = {(W - 960) / 2, 0, 960, 720};
             SDL_Rect from = {0, STRIP_Y, SCREEN_W, SCREEN_H - STRIP_Y}, to = {0, 720, W, H - 720};
-            bad |= SDL_UpdateTexture(tex_lcd, NULL, lcd, VXT_LCD_W * 4) < 0;
+            if (lcd_new)
+                bad |= SDL_UpdateTexture(tex_lcd, NULL, lcd, VXT_LCD_W * 4) < 0;
             bad |= SDL_RenderCopy(ren, tex_lcd, NULL, &screen) < 0;
             bad |= SDL_RenderCopy(ren, tex_ui, &from, &to) < 0;
         }
         SDL_RenderPresent(ren);
     }
     if (bad && SDL_GetTicks() - last_rebuild > 1000)
-        make_screen(++fails > 2 || !ren);
-    if (++frames == 10)
+        make_screen(++fails > 2 || !ren), was_full = -1;
+    if (frames == 10)
         screen_wake();
     if (frames == 10 + 75 && getenv("VX_SCREEN_WAKE")) /* after the wake's second pass */
-        make_screen(1);
+        make_screen(1), was_full = -1;
 }
 
 static void d_fill(int x, int y, int w, int h, unsigned c, void *ud) { (void)ud, gfx_fill(x, y, w, h, c); }
@@ -1223,7 +1243,11 @@ int main(void)
     /* the engine has four threads of its own: every core for them, brickio's audio thread comes first by priority */
     setenv("VX_PIN", "0", 0);
     ua_pin("VX");
-    perf_init("VX", VX_VERSION);
+    perf_init("VX", NULL);
+    perf_log("APP", "VXT Brick %s", VX_VERSION);
+    /* SDL takes and frees a picture's worth of memory at each upload: keep it, not new pages from the kernel each time */
+    mallopt(M_MMAP_THRESHOLD, 8 << 20);
+    mallopt(M_TRIM_THRESHOLD, 32 << 20);
     settings_load();
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_JOYSTICK) < 0) {
