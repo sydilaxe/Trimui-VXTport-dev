@@ -58,13 +58,14 @@ build/desktop/$(APP): $(SRC) $(HDR) $(TARGET)/release/libvxt_brick.a
 
 # zip -FS: the archive ends up with just what is staged
 package: build/trimui/$(APP)
-	mkdir -p $(STAGE)/glyph $(STAGE)/os $(STAGE)/samples $(STAGE)/cards
+	mkdir -p $(STAGE)/glyph $(STAGE)/os $(STAGE)/samples $(STAGE)/cards $(STAGE)/projects
 	cp build/trimui/$(APP) package/launch.sh package/mux_launch.sh package/wake_screen.sh tools/sysinfo.sh \
 		lib/brickio/kmod/*.ko ../LICENSE README.md VERSION $(STAGE)/
 	cp package/glyph/$(APP).svg $(STAGE)/glyph/
 	cp package/os.txt $(STAGE)/os/README.txt
 	echo "WAV and AIFF files to import" > $(STAGE)/samples/README.txt
 	echo "CompactFlash card images (.img)" > $(STAGE)/cards/README.txt
+	echo "V-Synth projects: whole Name.prj folders" > $(STAGE)/projects/README.txt
 	chmod +x $(STAGE)/*.sh $(STAGE)/$(APP)
 	cd build/mux && zip -qrFS ../$(NAME)-mustardos.muxapp $(NAME)
 	@echo "build/$(NAME)-mustardos.muxapp: copy it into ARCHIVE/ and install it from the Archive Manager"

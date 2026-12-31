@@ -61,6 +61,8 @@ int vxt_controller_cc(int which);
 
 /* These run in the background; vxt_result gives each one's outcome as a line of text (1: there was one; ok: 0 failed) */
 int vxt_import(const Vxt *v, const char *const *paths, int n); /* WAV and AIFF files, as samples */
+/* a V-Synth project, a folder "Name.prj" with Patch/ and Wave/ in it; every patch and sample in memory is replaced */
+int vxt_load_project(const Vxt *v, const char *dir);
 int vxt_save_project(const Vxt *v);
 int vxt_card_insert(const Vxt *v, const char *path);
 int vxt_card_create(const Vxt *v, const char *path, int megabytes);

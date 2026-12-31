@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use vxt_engine::controllers::{Controller, cc};
-use vxt_engine::disk::AudioFile;
+use vxt_engine::disk::{AudioFile, ProjectFile};
 use vxt_engine::flow::{FlowReply, FlowRequest};
 use vxt_engine::{
     AudioPort, CardFileReply, CardMode, Config, Engine, EngineHandle, Options, PanelInput, RestoreReport, Status, Switch,
@@ -303,6 +303,39 @@ pub unsafe extern "C" fn vxt_import(v: *const Vxt, paths: *const *const c_char, 
     c_int::from(!files.is_empty() && unsafe { &*v }.engine.run_flow(FlowRequest::ImportSamples(files)))
 }
 
+/// The files of a `.prj` folder, by their paths in it; hidden ones (a Mac leaves some) are left out.
+fn read_project(dir: &Path, prefix: &str, files: &mut Vec<ProjectFile>) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') {
+            continue;
+        }
+        let path = format!("{prefix}{name}");
+        if !entry.file_type()?.is_dir() {
+            files.push(ProjectFile { path, bytes: std::fs::read(entry.path())? });
+        } else if prefix.is_empty() {
+            // `Patch` and `Wave`: a project has no deeper folders.
+            read_project(&entry.path(), &format!("{path}/"), files)?;
+        }
+    }
+    Ok(())
+}
+
+/// # Safety
+/// `v` came from [`vxt_start`]; `dir` is a C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vxt_load_project(v: *const Vxt, dir: *const c_char) -> c_int {
+    // SAFETY: the caller's promise.
+    let (v, dir) = unsafe { (&*v, text(dir)) };
+    let mut files = Vec::new();
+    if dir.is_none_or(|d| read_project(Path::new(d), "", &mut files).is_err()) || files.is_empty() {
+        return 0;
+    }
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+    c_int::from(v.engine.run_flow(FlowRequest::LoadProject { files, discard_unsaved: true }))
+}
+
 /// # Safety
 /// `v` came from [`vxt_start`].
 #[unsafe(no_mangle)]
@@ -349,6 +382,12 @@ fn flow_text(reply: &FlowReply) -> String {
             [first, .., last] => format!("{} samples, numbers {} to {}", waves.len(), first.number, last.number),
             [] => "no samples".into(),
         },
+        FlowReply::ProjectLoaded(p) if p.missing_waves.is_empty() => {
+            format!("project loaded: {} patches, {} samples", p.staged.patches.len(), p.loaded_waves.len())
+        }
+        FlowReply::ProjectLoaded(p) => {
+            format!("project loaded, but {} of its samples did not load", p.missing_waves.len())
+        }
         FlowReply::Saved { .. } => "project saved".into(),
         _ => "done".into(),
     }

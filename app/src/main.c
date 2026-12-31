@@ -50,8 +50,8 @@ static int env_int(const char *n, int def)
 /* ================================================================ settings */
 static struct {
     int system, fill, pen;
-    char samples[PATHN], cards[PATHN], card[PATHN];
-} set = {.system = VXT_VSYNTH, .fill = 1024, .pen = 1, .samples = "samples", .cards = "cards"};
+    char samples[PATHN], cards[PATHN], projects[PATHN], card[PATHN];
+} set = {.system = VXT_VSYNTH, .fill = 1024, .pen = 1, .samples = "samples", .cards = "cards", .projects = "projects"};
 
 static void settings_load(void)
 {
@@ -68,6 +68,7 @@ static void settings_load(void)
         if (!strcmp(line, "pen")) set.pen = atoi(v);
         if (!strcmp(line, "samples") && *v) snprintf(set.samples, sizeof set.samples, "%s", v);
         if (!strcmp(line, "cards") && *v) snprintf(set.cards, sizeof set.cards, "%s", v);
+        if (!strcmp(line, "projects") && *v) snprintf(set.projects, sizeof set.projects, "%s", v);
         if (!strcmp(line, "card")) snprintf(set.card, sizeof set.card, "%s", v);
     }
     if (f)
@@ -83,8 +84,8 @@ static void settings_save(void)
     FILE *f = fopen("settings.part", "w");
     if (!f)
         return;
-    fprintf(f, "system=%d\nfill=%d\npen=%d\nsamples=%s\ncards=%s\ncard=%s\n", set.system, set.fill, set.pen, set.samples,
-            set.cards, set.card);
+    fprintf(f, "system=%d\nfill=%d\npen=%d\nsamples=%s\ncards=%s\nprojects=%s\ncard=%s\n", set.system, set.fill, set.pen, set.samples,
+            set.cards, set.projects, set.card);
     int bad = ferror(f);
     if (fclose(f) == 0 && !bad)
         rename("settings.part", "settings.txt");
@@ -427,13 +428,13 @@ static void backdrop(void)
 enum { PAGE_SYNTH, PAGE_MENU, PAGE_FILES };
 static int page = PAGE_SYNTH, quit, naming_card;
 
-enum { M_SAMPLES, M_SAVE, M_CARD, M_NEWCARD, M_EJECT, M_SYSTEM, M_FILL, M_STICK, M_AUDIO, M_FRESH, M_QUIT, M_COUNT };
+enum { M_SAMPLES, M_LOAD, M_SAVE, M_CARD, M_NEWCARD, M_EJECT, M_SYSTEM, M_FILL, M_STICK, M_AUDIO, M_FRESH, M_QUIT, M_COUNT };
 static int menu_sel;
 static Uint32 fresh_asked;
 
 static void menu_row(int i, char *l, char *v, int n)
 {
-    static const char *const names[M_COUNT] = {"Import samples ...", "Save project", "Insert a CompactFlash image ...",
+    static const char *const names[M_COUNT] = {"Import samples ...", "Load a project (.prj) ...", "Save project", "Insert a CompactFlash image ...",
         "New CompactFlash image ...", "Eject the card", "System", "Latency", "Right stick", "Audio settings ...",
         "Forget the synth's memory", "Quit"};
     snprintf(l, (size_t)n, "%s", names[i]);
@@ -458,7 +459,9 @@ typedef struct {
     int dir, marked;
 } FileRow;
 static FileRow files[FILES_MAX];
-static int nfiles, file_sel, files_cards; /* files_cards: picking a card image, else samples */
+enum { PICK_SAMPLES, PICK_CARD, PICK_PROJECT };
+static int nfiles, file_sel, picking;
+static Uint32 load_asked; /* A again before then loads the project */
 static char files_dir[PATHN];
 
 static int by_name(const void *a, const void *b)
@@ -469,7 +472,8 @@ static int by_name(const void *a, const void *b)
 
 static void files_list(const char *dir)
 {
-    static const char *const audio[] = {".wav", ".aif", ".aiff", NULL}, *const cards[] = {".img", ".bin", ".cf", ".dd", NULL};
+    static const char *const audio[] = {".wav", ".aif", ".aiff", NULL}, *const cards[] = {".img", ".bin", ".cf", ".dd", NULL},
+                      *const prj[] = {".prj", NULL};
     char real[PATH_MAX];
     if (!realpath(dir, real) || strlen(real) >= sizeof files_dir)
         return;
@@ -488,21 +492,27 @@ static void files_list(const char *dir)
         if (f->d_name[0] == '.')
             continue;
         snprintf(p, sizeof p, "%s/%s", real, f->d_name);
-        if (stat(p, &st) != 0 || (!S_ISDIR(st.st_mode) && !has_ext(f->d_name, files_cards ? cards : audio)))
+        if (stat(p, &st) != 0)
+            continue;
+        int project = picking == PICK_PROJECT && S_ISDIR(st.st_mode) && has_ext(f->d_name, prj); /* picked whole */
+        if (!S_ISDIR(st.st_mode) && (picking == PICK_PROJECT || !has_ext(f->d_name, picking == PICK_CARD ? cards : audio)))
             continue;
         FileRow *r = &files[nfiles++];
         snprintf(r->name, sizeof r->name, "%s", f->d_name);
-        r->dir = S_ISDIR(st.st_mode) ? 1 : 0;
+        r->dir = S_ISDIR(st.st_mode) && !project ? 1 : 0;
         r->marked = 0;
     }
     closedir(d);
     qsort(files, (size_t)nfiles, sizeof *files, by_name);
 }
 
-static void files_open(int cards)
+static void files_open(int what)
 {
-    const char *want = cards ? set.cards : set.samples, *own = cards ? "cards" : "samples";
-    files_cards = cards;
+    static const char *const owns[] = {"samples", "cards", "projects"};
+    const char *const wants[] = {set.samples, set.cards, set.projects};
+    const char *want = wants[what], *own = owns[what];
+    picking = what;
+    load_asked = 0;
     mkdir(own, 0755);
     files_list(access(want, R_OK) == 0 ? want : own);
     page = PAGE_FILES;
@@ -536,6 +546,8 @@ static void import(int all)
 static void files_button(int b)
 {
     FileRow *r = nfiles ? &files[file_sel] : NULL;
+    if (b != BI_A)
+        load_asked = 0;
     if ((b == BI_UP || b == BI_DOWN) && nfiles)
         file_sel = (file_sel + (b == BI_UP ? nfiles - 1 : 1)) % nfiles;
     if (b == BI_L1 || b == BI_R1)
@@ -544,7 +556,23 @@ static void files_button(int b)
         char p[PATHN + 256];
         snprintf(p, sizeof p, "%s/%s", files_dir, b == BI_LEFT ? ".." : r->name);
         files_list(p);
-    } else if (b == BI_A && r && files_cards) {
+    } else if (b == BI_A && r && picking == PICK_PROJECT) {
+        char p[PATHN + 256];
+        if (SDL_GetTicks() >= load_asked) {
+            load_asked = SDL_GetTicks() + 5000;
+            say(1, "A again: load it, replacing all patches and samples");
+            return;
+        }
+        snprintf(p, sizeof p, "%s/%s", files_dir, r->name);
+        if (!vxt_load_project(vxt, p)) {
+            say(1, "could not read %s", r->name);
+            return;
+        }
+        say(0, "loading %s ...", r->name);
+        snprintf(set.projects, sizeof set.projects, "%s", files_dir);
+        settings_save();
+        page = PAGE_SYNTH;
+    } else if (b == BI_A && r && picking == PICK_CARD) {
         char p[PATHN + 256];
         snprintf(p, sizeof p, "%s/%s", files_dir, r->name);
         if (vxt_card_insert(vxt, p))
@@ -554,9 +582,9 @@ static void files_button(int b)
         page = PAGE_SYNTH;
     } else if (b == BI_A && r)
         import(0);
-    if (b == BI_X && r && !r->dir && !files_cards)
+    if (b == BI_X && r && !r->dir && picking == PICK_SAMPLES)
         r->marked = !r->marked, file_sel = SDL_min(nfiles - 1, file_sel + 1);
-    if (b == BI_START && !files_cards)
+    if (b == BI_START && picking == PICK_SAMPLES)
         import(1);
     if (b == BI_B)
         page = PAGE_MENU;
@@ -599,9 +627,10 @@ static void menu_button(int b)
         return;
     }
     switch (i) {
-    case M_SAMPLES: files_open(0); break;
+    case M_SAMPLES: files_open(PICK_SAMPLES); break;
+    case M_LOAD: files_open(PICK_PROJECT); break;
     case M_SAVE: vxt_save_project(vxt), say(0, "saving the project ..."), page = PAGE_SYNTH; break;
-    case M_CARD: files_open(1); break;
+    case M_CARD: files_open(PICK_CARD); break;
     case M_NEWCARD: {
         NpOpen o = {.title = "NEW CARD, 128 MB", .name = "CARD1"};
         naming_card = 1;
@@ -655,10 +684,10 @@ static void draw_menu(void)
     draw_box("VXT BRICK " VX_VERSION, "A choose  left/right change  B back  hold MENU: audio");
     for (int i = 0; i < M_COUNT; i++) {
         char l[200], v[200];
-        int y = 68 + i * 32;
+        int y = 66 + i * 30;
         menu_row(i, l, v, sizeof l);
         if (i == menu_sel)
-            gfx_fill(38, y - 5, 564, 30, C_SEL);
+            gfx_fill(38, y - 5, 564, 28, C_SEL);
         gfx_text(50, y, l, C_FG, FONT_SMALL);
         text_fit(590 - SDL_min(270, gfx_text_w(v, FONT_SMALL)), y, 270, v, C_ACC, 0);
     }
@@ -667,7 +696,8 @@ static void draw_menu(void)
 static void draw_files(void)
 {
     enum { ROWS = 12 };
-    draw_box(files_dir, files_cards ? "A insert or open  left: folder up  B back"
+    draw_box(files_dir, picking == PICK_CARD ? "A insert or open  left: folder up  B back"
+             : picking == PICK_PROJECT ? "A load or open  left: folder up  B back"
                                     : "A import  X mark  START: all, or the marked  B back");
     int top = SDL_max(0, SDL_min(file_sel - ROWS / 2, nfiles - ROWS));
     for (int i = top; i < nfiles && i < top + ROWS; i++) {
@@ -681,7 +711,8 @@ static void draw_files(void)
             gfx_text(576, y, ">", C_DIM, FONT_SMALL);
     }
     if (nfiles <= 1)
-        gfx_text(60, 110, files_cards ? "no card images here (.img, .bin, .cf, .dd)" : "no samples here (.wav, .aif)", C_DIM,
+        gfx_text(60, 110, picking == PICK_CARD ? "no card images here (.img, .bin, .cf, .dd)"
+                          : picking == PICK_PROJECT ? "no .prj folders here" : "no samples here (.wav, .aif)", C_DIM,
                  FONT_SMALL);
 }
 

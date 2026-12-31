@@ -43,6 +43,8 @@ modulation, aftertouch, program changes and MIDI clock go to the synth too.
 ## The menu
 
 - **Import samples**: WAV and AIFF files from any folder: one, the marked ones or all.
+- **Load a project**: a V-Synth project, the whole `Name.prj` folder with `Patch` and `Wave` in it. Copy it into
+  `MUOS/application/VXTBrick/projects/`, or pick it from any other folder. It replaces all patches and samples in memory.
 - **CompactFlash**: insert a card image (`.img`), make a new one of 128 MB, or eject it. The files are in `cards/`. Changes
   are written back to the image, so keep a copy of an image of a real card.
 - **System**: V-Synth, VC-1 (D-50) or VC-2 (Vocal Designer). Each keeps its own memory.
