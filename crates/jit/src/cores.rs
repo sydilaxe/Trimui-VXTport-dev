@@ -1,7 +1,8 @@
 //! Which processor core each of the machine's threads runs on, for a small computer that runs nothing else.
 //!
 //! The machine's thread and its helpers hand work to each other every 0.7 ms. Left to itself, the system may
-//! wake a helper on the core where the machine's thread waits for it. Off unless [`enable`] was called.
+//! wake a helper on the core where the machine's thread waits for it. Off unless [`enable`] turned it on:
+//! without voice helpers the system places the threads better, around the audio threads and the interrupts.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -18,12 +19,12 @@ pub enum Role {
     Voice(usize),
 }
 
-/// From now on [`place`] places threads.
-pub fn enable() {
-    ON.store(true, Ordering::Relaxed);
+/// Whether [`place`] places threads from now on.
+pub fn enable(on: bool) {
+    ON.store(on, Ordering::Relaxed);
 }
 
-/// Whether [`enable`] was called.
+/// Whether threads are placed.
 #[must_use]
 pub fn enabled() -> bool {
     ON.load(Ordering::Relaxed)

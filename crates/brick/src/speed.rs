@@ -3,6 +3,7 @@
 use std::ffi::{c_char, c_int, c_void};
 use std::fmt::Write as _;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use machine::Machine;
@@ -12,6 +13,36 @@ use vxt_engine::cache;
 use crate::text;
 
 const CHORD: [u8; 4] = [48, 55, 60, 64];
+
+/// Something for another core to do, to see what the cores take from each other: the clock, or the cache and memory.
+#[derive(Clone, Copy)]
+enum Load {
+    Sums,
+    Memory,
+}
+
+impl Load {
+    fn run(self, stop: &AtomicBool) {
+        // Twice the cache that the Brick's cores share.
+        let mut room = vec![1u64; (1 << 20) / 8];
+        let mut x = 1u64;
+        while !stop.load(Ordering::Relaxed) {
+            match self {
+                Self::Sums => {
+                    for _ in 0..10_000 {
+                        x = std::hint::black_box(x.wrapping_mul(3).wrapping_add(1));
+                    }
+                }
+                Self::Memory => {
+                    for line in room.chunks_exact_mut(8) {
+                        line[0] = line[0].wrapping_add(x);
+                    }
+                }
+            }
+        }
+        std::hint::black_box(&room);
+    }
+}
 
 /// Told each line, and the percent done.
 type Report = extern "C" fn(*const c_char, c_int, *mut c_void);
@@ -74,6 +105,7 @@ fn one(snap: &Path, hash: &str, helpers: usize, effects: bool, long: bool, say: 
     m.idle_skip = true;
     m.set_block_timing(true);
     m.enable_jit()?;
+    machine::cores::enable(helpers > 0);
     machine::cores::place(machine::cores::Role::Machine(helpers, effects));
     m.set_voice_helpers(helpers)?;
     m.board.dsp_enabled = true;
@@ -119,8 +151,7 @@ pub unsafe extern "C" fn vxt_speed_test(
 ) -> c_int {
     // SAFETY: the caller's promise.
     let (Some(package), Some(cache_dir)) = (unsafe { text(package) }, unsafe { text(cache_dir) }) else { return -1 };
-    machine::cores::enable();
-    let ways = [(0, true), (1, true), (2, true)];
+    let ways = [(None, 0), (Some(Load::Sums), 1), (Some(Load::Memory), 1), (Some(Load::Sums), 2), (Some(Load::Memory), 2)];
     let mut done = 0;
     let say = |line: &str, done: usize| {
         let mut line = line.to_owned();
@@ -135,10 +166,23 @@ pub unsafe extern "C" fn vxt_speed_test(
         }
     };
     let snap = cache::snapshot_path(Path::new(cache_dir), &hash);
-    for (helpers, effects) in ways {
-        let own = if effects { "the effects on their own" } else { "the effects with the machine" };
-        say(&format!("{helpers} voice helpers, {own}:"), done);
-        if let Err(e) = one(&snap, &hash, helpers, effects, helpers < 2, &mut |line| say(line, done)) {
+    for (load, busy) in ways {
+        let what = match load {
+            None => "nothing beside it:".to_owned(),
+            Some(Load::Sums) => format!("{busy} more cores busy with sums:"),
+            Some(Load::Memory) => format!("{busy} more cores busy with memory:"),
+        };
+        say(&what, done);
+        let stop = AtomicBool::new(false);
+        let ran = std::thread::scope(|s| {
+            for _ in 0..busy {
+                s.spawn(|| load.map(|l| l.run(&stop)));
+            }
+            let ran = one(&snap, &hash, 0, true, load.is_none(), &mut |line| say(line, done));
+            stop.store(true, Ordering::Relaxed);
+            ran
+        });
+        if let Err(e) = ran {
             say(&e, done);
             return -1;
         }

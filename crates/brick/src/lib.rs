@@ -160,7 +160,7 @@ pub unsafe extern "C" fn vxt_start(c: *const VxtConfig) -> *mut Vxt {
         pc_card: card.map(PathBuf::from),
         ..Config::new(package, cache)
     };
-    machine::cores::enable();
+    machine::cores::enable(c.voice_helpers > 0);
     let Ok(mut engine) = Engine::start(config) else { return std::ptr::null_mut() };
     let Some(port) = engine.take_audio() else { return std::ptr::null_mut() };
     engine.set_framebuffer_enabled(true);

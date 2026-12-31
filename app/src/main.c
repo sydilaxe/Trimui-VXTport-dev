@@ -74,7 +74,7 @@ static void settings_load(void)
         if (!strcmp(line, "system")) set.system = atoi(v);
         if (!strcmp(line, "fill")) set.fill = atoi(v);
         if (!strcmp(line, "pen")) set.pen = SDL_max(0, SDL_min(2, atoi(v)));
-        if (!strcmp(line, "threads")) set.sharing = SDL_max(0, SDL_min(3, atoi(v)));
+        if (!strcmp(line, "threads")) set.sharing = atoi(v) != 0; /* more voice threads made a Brick slower */
         if (!strcmp(line, "samples") && *v) snprintf(set.samples, sizeof set.samples, "%s", v);
         if (!strcmp(line, "cards") && *v) snprintf(set.cards, sizeof set.cards, "%s", v);
         if (!strcmp(line, "projects") && *v) snprintf(set.projects, sizeof set.projects, "%s", v);
@@ -237,7 +237,7 @@ static int find_package(int *sit)
 
 enum { STICK_PAD, STICK_PEN, STICK_KNOBS }; /* what the right stick is: set.pen */
 static const char *const stick_names[] = {"Time Trip pad", "pen on the screen", "the eight knobs"};
-static const char *const sharing_names[] = {"one", "two", "three (trial)", "four (trial)"};
+static const char *const sharing_names[] = {"one", "two (faster)"};
 static const char *const system_names[] = {"V-Synth", "VC-1 (D-50)", "VC-2 (Vocal Designer)"};
 
 static void state_path(char *out, int n) { snprintf(out, (size_t)n, "cache/state-%d.vxs", set.system); }
@@ -699,7 +699,7 @@ static void menu_change(int i, int d)
             vxt_set_fill(vxt, set.fill);
     }
     if (i == M_HELPERS)
-        want_sharing = (want_sharing + d + 4) % 4;
+        want_sharing = !want_sharing;
     if (i == M_STICK)
         set.pen = (set.pen + d + 3) % 3;
     settings_save();
