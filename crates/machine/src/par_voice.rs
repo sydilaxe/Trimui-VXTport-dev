@@ -40,7 +40,7 @@ const PRIVATE: usize = 3;
 /// No voice takes this long: 32 frames have about 174000 cycles.
 const MAX_CYCLES: u64 = 2_000_000;
 /// Looks at the queue before an idle helper sleeps.
-const SPINS: u32 = 3000;
+const SPINS: u32 = 1000;
 
 const FREE: u8 = 0;
 const READY: u8 = 1;

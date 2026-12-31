@@ -16,7 +16,7 @@ use crate::dsp::{Chip, MAX_BATCH};
 /// 1.45 ms. The thread may be this far behind before the machine waits for it.
 pub const DELAY: usize = 2 * MAX_BATCH;
 /// Looks at the queue before the thread sleeps, or before a wait gives its core away.
-const SPINS: u32 = 2000;
+const SPINS: u32 = 300;
 
 /// What the chip puts out in one frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -37,6 +37,8 @@ struct Shared {
     chip: Mutex<Chip>,
     commands: Mutex<VecDeque<Command>>,
     results: Mutex<(VecDeque<FrameOut>, Edges)>,
+    /// Commands ever given, and those that are done.
+    given: AtomicU64,
     done: AtomicU64,
     busy_nanos: AtomicU64,
     stop: AtomicBool,
@@ -74,6 +76,7 @@ impl ChipCell {
             chip: Mutex::new(chip),
             commands: Mutex::default(),
             results: Mutex::default(),
+            given: AtomicU64::new(0),
             done: AtomicU64::new(0),
             busy_nanos: AtomicU64::new(0),
             stop: AtomicBool::new(false),
@@ -125,6 +128,7 @@ impl ChipCell {
     fn submit(&mut self, command: Command) {
         lock(&self.shared.commands).push_back(command);
         self.submitted += 1;
+        self.shared.given.store(self.submitted, Ordering::Release);
         if let Some(t) = self.remote.as_ref().and_then(|r| r.thread.as_ref()) {
             t.thread().unpark();
         }
@@ -167,11 +171,13 @@ impl ChipCell {
         };
         take(&mut remote.late);
         if remote.late.len() < out.len() {
-            wait(|| {
-                lock(&self.shared.results).0.len() + remote.late.len() >= out.len()
-                    || self.shared.done.load(Ordering::Acquire) == self.submitted
-            });
+            let mut seen = self.shared.done.load(Ordering::Acquire);
             take(&mut remote.late);
+            while remote.late.len() < out.len() && seen != self.submitted {
+                wait(|| self.shared.done.load(Ordering::Acquire) != seen);
+                seen = self.shared.done.load(Ordering::Acquire);
+                take(&mut remote.late);
+            }
         }
         for o in out {
             *o = remote.late.pop_front().unwrap_or_default();
@@ -190,7 +196,8 @@ fn serve(shared: &Shared) {
     let mut idle = 0u32;
     let mut out = [FrameOut::default(); MAX_BATCH];
     while !shared.stop.load(Ordering::Acquire) {
-        let next = lock(&shared.commands).pop_front();
+        let waiting = shared.given.load(Ordering::Acquire) != shared.done.load(Ordering::Relaxed);
+        let next = if waiting { lock(&shared.commands).pop_front() } else { None };
         let Some(command) = next else {
             idle += 1;
             if idle < SPINS {
