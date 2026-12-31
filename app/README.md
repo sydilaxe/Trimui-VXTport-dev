@@ -58,7 +58,8 @@ modulation, aftertouch, program changes and MIDI clock go to the synth too.
 - **Input level**: the gain of the audio input, as the XT's INPUT knob. *Auto* brings a voice up to level for VC-2 and
   leaves the input as it is for the other systems.
   VC-2 hears both sides of the input as one, so a microphone may be in either channel.
-- **Latency**: how much sound is kept ready ahead, on top of the interface's own buffer. Lower it until it crackles.
+- **Latency**: how much sound is kept ready ahead, on top of the interface's own buffer. *Auto* keeps as little as the
+  patch and your playing allow, 6 to 23 ms: more as soon as it gets close, less again after a while without trouble.
 - **Forget the synth's memory**: start from the system's fresh state.
 
 The synth's memory (patches, samples, the screen it was on) is kept when you quit. Use *Save project as*, which also

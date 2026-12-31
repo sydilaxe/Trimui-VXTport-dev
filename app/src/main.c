@@ -60,7 +60,7 @@ enum { GAIN_AUTO = -1 };
 static struct {
     int system, fill, pen, sharing, gain; /* gain: of the audio input in dB, or GAIN_AUTO; sharing: how the engine uses the cores, see sharing_names */
     char samples[PATHN], cards[PATHN], projects[PATHN], card[PATHN];
-} set = {.gain = GAIN_AUTO, .system = VXT_VSYNTH, .fill = 1024, .pen = 1, .sharing = 1, .samples = "samples", .cards = "cards", .projects = "projects"};
+} set = {.gain = GAIN_AUTO, .system = VXT_VSYNTH, .fill = 0, .pen = 1, .sharing = 1, .samples = "samples", .cards = "cards", .projects = "projects"};
 
 /* ================================================================ the audio input's level */
 /* What the INPUT knob and the MIC/LINE switch are on the XT. AUTO is for VC-2 alone: it brings a voice up to the level
@@ -116,7 +116,7 @@ static void settings_load(void)
             continue;
         *v++ = 0;
         if (!strcmp(line, "system")) set.system = atoi(v);
-        if (!strcmp(line, "fill")) set.fill = atoi(v);
+        if (!strcmp(line, "latency")) set.fill = atoi(v); /* "fill" was before there was an automatic one */
         if (!strcmp(line, "gain")) set.gain = !strcmp(v, "auto") ? GAIN_AUTO : SDL_max(0, SDL_min(48, atoi(v)));
         if (!strcmp(line, "pen")) set.pen = SDL_max(0, SDL_min(2, atoi(v)));
         if (!strcmp(line, "threads")) set.sharing = atoi(v) != 0; /* more voice threads made a Brick slower */
@@ -130,7 +130,7 @@ static void settings_load(void)
     if (set.system < VXT_VSYNTH || set.system > VXT_VC2)
         set.system = VXT_VSYNTH;
     if (set.fill < 128 || set.fill > 4096)
-        set.fill = 1024;
+        set.fill = 0;
     atomic_store(&in_gain_now, set.gain);
 }
 
@@ -139,7 +139,7 @@ static void settings_save(void)
     FILE *f = fopen("settings.part", "w");
     if (!f)
         return;
-    fprintf(f, "system=%d\nfill=%d\npen=%d\nthreads=%d\nsamples=%s\ncards=%s\nprojects=%s\ncard=%s\n", set.system, set.fill, set.pen, set.sharing, set.samples,
+    fprintf(f, "system=%d\nlatency=%d\npen=%d\nthreads=%d\nsamples=%s\ncards=%s\nprojects=%s\ncard=%s\n", set.system, set.fill, set.pen, set.sharing, set.samples,
             set.cards, set.projects, set.card);
     if (set.gain == GAIN_AUTO)
         fprintf(f, "gain=auto\n");
@@ -568,7 +568,13 @@ static void menu_row(int i, char *l, char *v, int n)
     else if (i == M_GAIN)
         snprintf(v, (size_t)n, "< +%d dB >", set.gain);
     if (i == M_FILL)
-        snprintf(v, (size_t)n, "< %d ms >", (set.fill * 1000 + RATE / 2) / RATE);
+    {
+        VxtStats s = {.fill = set.fill};
+        if (vxt)
+            vxt_stats(vxt, &s);
+        snprintf(v, (size_t)n, set.fill ? "< %d ms >" : s.fill ? "< auto, now %d ms >" : "< auto >",
+                 ((set.fill ? set.fill : s.fill) * 1000 + RATE / 2) / RATE);
+    }
     if (i == M_HELPERS)
         snprintf(v, (size_t)n, "< %s >", sharing_names[want_sharing]);
     if (i == M_STICK)
@@ -751,7 +757,7 @@ static void menu_leave(void)
 
 static void menu_change(int i, int d)
 {
-    static const int fills[] = {128, 256, 384, 512, 768, 1024, 1536, 2048, 3072, 4096};
+    static const int fills[] = {0, 128, 256, 384, 512, 768, 1024, 1536, 2048, 3072, 4096};
     if (i == M_SYSTEM)
         want_system = (want_system + d + 3) % 3;
     if (i == M_GAIN) { /* auto, 0, +6 ... +48 */
@@ -763,9 +769,9 @@ static void menu_change(int i, int d)
     }
     if (i == M_FILL) {
         int k = 0;
-        while (k < 9 && fills[k] < set.fill)
+        while (k < 10 && fills[k] < set.fill)
             k++;
-        set.fill = fills[SDL_max(0, SDL_min(9, k + d))];
+        set.fill = fills[SDL_max(0, SDL_min(10, k + d))];
         if (vxt)
             vxt_set_fill(vxt, set.fill);
     }

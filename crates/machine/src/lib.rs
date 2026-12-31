@@ -134,6 +134,12 @@ pub struct Machine {
     /// The last unit was one of those: no idle loop goes on where it ends. Transient.
     #[serde(skip)]
     after_native: bool,
+    /// See [`Machine::set_background`]. Transient.
+    #[serde(skip)]
+    background: u64,
+    /// Cycles that the background still has to wait. Transient.
+    #[serde(skip)]
+    owed: u64,
     /// Inside [`Machine::run_cycles`], the only place where the helpers work. Transient.
     #[serde(skip)]
     par_active: bool,
@@ -232,6 +238,8 @@ impl Machine {
             par_voices: None,
             native: None,
             after_native: false,
+            background: 1,
+            owed: 0,
             par_active: false,
             #[cfg(feature = "profiling")]
             dispatch: DispatchStats::default(),
@@ -805,7 +813,11 @@ impl Machine {
         }
         self.par_active = self.jit.is_some();
         while self.cycles < target {
-            self.unit(u64::MAX);
+            if self.background > 1 {
+                self.slowed_unit(target);
+            } else {
+                self.unit(u64::MAX);
+            }
         }
         self.par_active = false;
         if dn_guard.is_active()
@@ -815,6 +827,43 @@ impl Machine {
         }
         drop(dn_guard);
         self.leave();
+    }
+
+    /// Make everything that runs with no interrupt masked take `times` as long in [`Machine::run_cycles`], 1 for its
+    /// own time. That is the OS's tasks, such as the one that draws the screen; the sound is made in the audio
+    /// interrupt. A redraw is a burst that a slow host cannot run at the CPU's own speed and make the sound as
+    /// well. Slowed, it is spread over more sound, and the host is never far behind.
+    pub fn set_background(&mut self, times: u32) {
+        self.background = u64::from(times.max(1));
+        if times <= 1 {
+            self.owed = 0;
+        }
+    }
+
+    /// One unit of [`Machine::run_cycles`] while the background is slowed.
+    fn slowed_unit(&mut self, target: u64) {
+        /// Few enough that a unit is all in an interrupt or all outside, nearly.
+        const STEPS: u64 = 4096;
+        let background = self.cpu.sr & (sh4::cpu::sr::BL | sh4::cpu::sr::IMASK) == 0;
+        // The wait, from event to event: an interrupt ends it, and the rest comes after that.
+        while background && self.owed > 0 && !takes_interrupt(&self.cpu, &mut self.board) {
+            if self.cycles >= target {
+                return;
+            }
+            let now = self.cycles;
+            let until = event_cap_cached(&mut self.board, self.panel_seen, target, now).clamp(now + 1, now + self.owed);
+            self.advance_devices(now, until);
+            self.owed -= until - now;
+            self.cycles = until;
+        }
+        let (from, skipped) = (self.cycles, self.skipped_cycles);
+        self.unit(STEPS);
+        if self.skipped_cycles != skipped {
+            // Nothing to do, so nothing to slow.
+            self.owed = 0;
+        } else if background {
+            self.owed += (self.cycles - from) * (self.background - 1);
+        }
     }
 
     /// Advance every time-based device from cycle `prev` to `now` (see [`advance_devices`]).
@@ -1662,6 +1711,29 @@ mod interrupt_tests {
         assert!(!takes_interrupt(&m.cpu, &mut m.board), "masked");
         m.cpu.sr = m.cpu.sr & !sh4::cpu::sr::IMASK | sh4::cpu::sr::BL;
         assert!(!takes_interrupt(&m.cpu, &mut m.board), "blocked");
+    }
+
+    /// A counting loop, with the interrupt mask at `mask`, for a million cycles: the steps it made.
+    fn steps(mask: u32, background: u32) -> u64 {
+        const HEAD: u32 = 0x0C00_1000;
+        let mut m = Machine::new(vec![0; 0x20000], Model::VSynthXt, None);
+        // head: add #1,r4; bra head; nop
+        for (i, op) in [0x7401u16, 0xAFFD, 0x0009].into_iter().enumerate() {
+            sh4::Bus::write16(&mut m.board, HEAD + 2 * i as u32, op);
+        }
+        m.cpu.pc = HEAD;
+        m.cpu.sr = m.cpu.sr & !(sh4::cpu::sr::BL | sh4::cpu::sr::IMASK) | mask << 4;
+        m.set_background(background);
+        m.run_cycles(1_000_000);
+        assert!((1_000_000..1_010_000).contains(&m.cycles), "the clock goes on as ever: {}", m.cycles);
+        m.steps
+    }
+
+    #[test]
+    fn a_slowed_background_leaves_interrupts_their_speed() {
+        let (all, quarter) = (steps(0, 1), steps(0, 4));
+        assert!((all * 24 / 100..all * 27 / 100).contains(&quarter), "{quarter} of {all}");
+        assert_eq!(steps(15, 4), steps(15, 1), "masked, as in the audio interrupt");
     }
 }
 

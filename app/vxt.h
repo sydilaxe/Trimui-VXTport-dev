@@ -27,13 +27,13 @@ typedef struct {
     const char *card;      /* a CompactFlash image to insert, or NULL */
     int system;            /* VXT_VSYNTH ... */
     int voice_helpers;     /* threads that render voices beside the main one; -1: and the effects chip has none either */
-    int fill;              /* frames kept ready ahead of the output */
+    int fill;              /* frames kept ready ahead of the output, 0: as few as will do */
 } VxtConfig;
 
 typedef struct {
     int load;              /* the machine's thread: percent of real time */
     unsigned dropouts;     /* times the output found too little sound, since the start */
-    int fill, max_fill;    /* frames kept ready: asked for, and now */
+    int fill, max_fill;    /* frames kept ready: now, and at most */
     int busy;              /* an import or a card operation runs */
 } VxtStats;
 

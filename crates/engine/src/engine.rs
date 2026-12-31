@@ -103,6 +103,9 @@ pub struct Options {
     /// between saves, and start no second machine to look where a restored state's OS is. Saves take
     /// longer, and a state saved on a DISK screen comes back to that screen until EXIT is pressed.
     pub low_memory: bool,
+    /// Slow the OS's own tasks, such as the drawing of its screen, while the machine is behind (see
+    /// `machine::Machine::set_background`), for a host with little to spare.
+    pub spread_background: bool,
     /// Keep compiled blocks in a code file in the cache directory (see `cache::code_cache_path`), so a
     /// later start installs them without compiling. Used with `jit_async`; the file is opened once, when
     /// the engine starts, and never during play.
@@ -132,6 +135,7 @@ impl Default for Options {
             native_voices: false,
             dsp_thread: false,
             low_memory: false,
+            spread_background: false,
             jit_code_cache: true,
         }
     }

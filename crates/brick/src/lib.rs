@@ -130,6 +130,12 @@ fn write_state(path: &str, bytes: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Frames to keep ready, 0 for as few as the machine can do with.
+fn setting(frames: c_int) -> usize {
+    let frames = usize::try_from(frames).unwrap_or(0);
+    if frames == 0 { 0 } else { frames.clamp(128, MAX_FILL) }
+}
+
 fn to_c(n: usize) -> c_int {
     c_int::try_from(n).unwrap_or(c_int::MAX)
 }
@@ -144,7 +150,7 @@ pub unsafe extern "C" fn vxt_start(c: *const VxtConfig) -> *mut Vxt {
         (c, text(c.package), text(c.cache_dir), text(c.state), text(c.card))
     };
     let (Some(package), Some(cache)) = (package, cache) else { return std::ptr::null_mut() };
-    let fill = usize::try_from(c.fill).unwrap_or(0).clamp(128, MAX_FILL);
+    let fill = setting(c.fill);
     let config = Config {
         card: match c.system {
             1 => CardMode::Vc1,
@@ -157,7 +163,9 @@ pub unsafe extern "C" fn vxt_start(c: *const VxtConfig) -> *mut Vxt {
             native_voices: std::env::var_os("VX_NATIVE").is_none_or(|v| v != "0"),
             dsp_thread: c.voice_helpers >= 0,
             low_memory: true,
-            target_fill_frames: fill,
+            target_fill_frames: if fill == 0 { 512 } else { fill },
+            // To compare: VX_SPREAD=0.
+            spread_background: std::env::var_os("VX_SPREAD").is_none_or(|v| v != "0"),
             max_grow_frames: MAX_FILL,
             preroll_frames: MAX_FILL,
             ..Options::default()
@@ -234,7 +242,7 @@ pub unsafe extern "C" fn vxt_stats(v: *mut Vxt, s: *mut VxtStats) {
     let stats = VxtStats {
         load: load.2,
         dropouts: u32::try_from(now.underrun_calls).unwrap_or(u32::MAX),
-        fill: to_c(v.fill.load(Ordering::Relaxed)),
+        fill: to_c(now.fill_live),
         max_fill: to_c(MAX_FILL),
         busy: c_int::from(v.engine.flow_busy() || v.engine.card_status().busy),
     };
@@ -248,7 +256,7 @@ pub unsafe extern "C" fn vxt_stats(v: *mut Vxt, s: *mut VxtStats) {
 pub unsafe extern "C" fn vxt_set_fill(v: *mut Vxt, frames: c_int) {
     // SAFETY: the caller's promise.
     let v = unsafe { &*v };
-    v.fill.store(usize::try_from(frames).unwrap_or(0).clamp(128, MAX_FILL), Ordering::Relaxed);
+    v.fill.store(setting(frames), Ordering::Relaxed);
 }
 
 /// # Safety

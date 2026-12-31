@@ -731,6 +731,19 @@ const FILL_RETURN_EVERY: Duration = Duration::from_millis(25);
 const FILL_DECAY_AFTER: Duration = Duration::from_secs(15);
 /// Then it shrinks a step this often: 256 frames per 15 s.
 const FILL_DECAY_EVERY: Duration = Duration::from_millis(3750);
+/// The least fill kept while the worker finds it itself (a setting of 0): 6 ms.
+const AUTO_LEAST: usize = 256;
+/// The fill it starts to look from, and the most it goes up to.
+const AUTO_START: usize = 512;
+/// See `AUTO_START`.
+const AUTO_MOST: usize = 1024;
+/// Fewer frames than this beyond a host callback are nearly an underrun: 1 ms. The fill grows then, before
+/// anything is heard.
+const AUTO_NEAR: usize = 44;
+/// The step it grows by.
+const AUTO_STEP: usize = 64;
+/// How much longer the OS's tasks take while the machine is behind (`Machine::set_background`).
+const BEHIND: u32 = 4;
 /// After a pre-buffered capture the pre-buffer goes back by this many frames at a time. Like the
 /// margin's return it only makes the worker wait (no frame is dropped), and a step moves the MIDI
 /// stamps back by 0.7 ms at most, so notes sent meanwhile keep their spacing.
@@ -801,6 +814,10 @@ struct FillControl {
     /// Frames kept beyond the target for a capture's pause (see `FillControl::prebuffer`).
     boost: usize,
     last_boost_step: Instant,
+    /// The worker finds the fill itself (see `FillControl::near`).
+    auto: bool,
+    /// The fewest frames queued since the last step.
+    low: usize,
 }
 
 impl FillControl {
@@ -822,6 +839,44 @@ impl FillControl {
             left_chronic: None,
             boost: 0,
             last_boost_step: now,
+            auto: false,
+            low: usize::MAX,
+        }
+    }
+
+    /// The host's setting, 0 for a fill that the worker finds itself: it starts at `AUTO_START`, goes back slowly
+    /// while nothing happens, and grows when the ring gets nearly empty.
+    fn set(&mut self, setting: usize, now: Instant) {
+        if setting > 0 {
+            self.auto = false;
+            self.set_base(setting);
+        } else if !self.auto {
+            self.auto = true;
+            self.base = AUTO_LEAST.min(self.max);
+            self.target = AUTO_START.min(self.max);
+            self.max_grow = self.max_grow.min(AUTO_MOST);
+            self.chronic = true;
+            self.quiet_since = now;
+        }
+    }
+
+    /// `queued` frames are ready before a chunk.
+    fn saw(&mut self, queued: usize) {
+        self.low = self.low.min(queued);
+    }
+
+    /// Grow an automatic fill if the ring was nearly empty since the last call, the host taking `pull` at once.
+    fn near(&mut self, pull: usize, counts: bool, now: Instant) {
+        let low = std::mem::replace(&mut self.low, usize::MAX);
+        if !self.auto || !counts || self.paused != Pause::No || low >= pull + AUTO_NEAR {
+            return;
+        }
+        self.quiet_since = now;
+        self.chronic = true;
+        if self.filled {
+            let by = (pull + AUTO_NEAR - low).div_ceil(AUTO_STEP) * AUTO_STEP;
+            self.target = (self.target + by).min(self.max_grow.max(self.target)).min(self.max);
+            self.filled = false;
         }
     }
 
@@ -916,7 +971,8 @@ impl FillControl {
         if self.shortfall > 0 {
             if now.duration_since(self.last_grow) >= FILL_GROW_INTERVAL {
                 self.note_episode(now);
-                let by = (self.shortfall.div_ceil(FILL_GROW_STEP).max(1) * FILL_GROW_STEP).min(FILL_GROW_MAX);
+                let step = if self.auto { AUTO_STEP } else { FILL_GROW_STEP };
+                let by = (self.shortfall.div_ceil(step).max(1) * step).min(FILL_GROW_MAX);
                 self.target = (self.target + by).min(self.max).min(self.max_grow.max(self.target));
                 self.shortfall = 0;
                 self.filled = false;
@@ -1362,7 +1418,7 @@ fn play(
             (Load::SysexFile, card.file_loading || shared.file_pending_in.load(Ordering::Acquire) > 0),
             (Load::Card, card_slot.is_busy() || shared.card_pending_in.load(Ordering::Acquire) > 0),
         ]);
-        fill.set_base(shared.fill_setting.load(Ordering::Relaxed));
+        fill.set(shared.fill_setting.load(Ordering::Relaxed), Instant::now());
         let underruns = shared.underrun_frames.load(Ordering::Relaxed);
         let lacked = usize::try_from(underruns.saturating_sub(seen_underruns)).unwrap_or(usize::MAX);
         seen_underruns = underruns;
@@ -1374,6 +1430,7 @@ fn play(
             fill.capture_paused();
         }
         fill.step(lacked, prerolled && !warming, held, now);
+        fill.near(shared.host_pull.load(Ordering::Relaxed), prerolled && !warming, now);
         // A note the audio side skipped the pre-buffer for (see `AudioPort::skip_boost`) takes the
         // pre-buffer away at once, and a capture still waiting for it gives way.
         // While the audio side holds the pre-buffer back (see `AudioPort::set_boost_held`), a capture
@@ -1459,6 +1516,14 @@ fn play(
             // Queued MIDI must be read before each chunk, or the chunk can run past its stamp.
             take_midi(midi, &mut pending, origin, card, shared);
             let end = m.cycles + opts.chunk_cycles;
+            let queued = ring.capacity - frames.slots();
+            fill.saw(queued);
+            if opts.spread_background {
+                // Behind by more than the host takes at once and a chunk: the sound first, and the rest later. A load
+                // that runs with the sound off is to be over soon instead.
+                let behind = prerolled && !flows.is_busy() && queued + shared.host_pull.load(Ordering::Relaxed) + AUTO_NEAR < goal;
+                m.set_background(if behind { BEHIND } else { 1 });
+            }
             let busy = Instant::now();
             if let Some(patch) = &mut patch {
                 let midi = pending.iter().take_while(|_| prerolled).map(|s| (s.cycle, s.msg.bytes));
@@ -2920,6 +2985,44 @@ mod tests {
     fn fill(base: usize, max: usize) -> (FillControl, Instant) {
         let t0 = Instant::now();
         (FillControl::new(base, max, t0), t0)
+    }
+
+    #[test]
+    fn an_automatic_fill_grows_before_an_underrun_and_goes_back_slowly() {
+        let t0 = Instant::now();
+        let mut f = FillControl::new(AUTO_START, 22_050, t0);
+        f.set(0, t0);
+        assert_eq!((f.base, f.target), (AUTO_LEAST, AUTO_START));
+        // Enough left: nothing.
+        f.saw(200);
+        f.near(64, true, t0);
+        assert_eq!(f.target, AUTO_START);
+        // Nearly empty: more at once, though nothing was lacking, and again only once the ring held that.
+        f.saw(40);
+        f.near(64, true, t0);
+        assert_eq!(f.target, AUTO_START + 128);
+        f.saw(40);
+        f.near(64, true, t0);
+        assert_eq!(f.target, AUTO_START + 128);
+        for _ in 0..20 {
+            f.step(0, true, true, t0);
+            f.saw(0);
+            f.near(64, true, t0);
+        }
+        assert_eq!(f.target, AUTO_MOST);
+        // Back, a step at a time.
+        let mut now = t0 + FILL_DECAY_AFTER;
+        f.step(0, true, true, now);
+        assert_eq!(f.target, AUTO_MOST - FILL_SHRINK_STEP);
+        for _ in 0..40 {
+            now += FILL_DECAY_EVERY;
+            f.step(0, true, true, now);
+            f.saw(f.target - 64);
+            f.near(64, true, now);
+        }
+        assert_eq!(f.target, AUTO_LEAST);
+        f.set(2048, now);
+        assert_eq!(f.target, 2048);
     }
 
     #[test]
