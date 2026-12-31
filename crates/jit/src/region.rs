@@ -14,11 +14,15 @@
 //! discovers no steps is left out; its edge then takes the normal exit. A region of fewer than
 //! two units is not formed (a block already covers it).
 //!
+//! The same guest code is compiled once where that is possible, since the processor's cache has to hold
+//! what is compiled. A unit ends where another unit of the region starts, instead of going on with a copy
+//! of it. And a region leaves out what another region already has: its edges there are chains.
+//!
 //! The successors are only a plan. The code generator resolves each edge against the units that
 //! exist and compares the CPU's PC at run time, so an edge that is missing or wrong can only be
 //! taken into the exit path, never into a wrong block.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use sh4::Bus;
 use sh4::decode::{Op, decode, m, n, s8imm, u8imm};
@@ -227,20 +231,43 @@ impl Region {
     /// The region formed from the block at `pc` under `key`, or `None` when fewer than two units
     /// are reachable (a block already covers that case).
     pub fn form<B: Bus>(bus: &mut B, pc: u32, key: Key) -> Option<Self> {
-        Self::form_with_stops(bus, pc, key, &[])
+        Self::form_with_stops(bus, pc, key, &[], &HashSet::new())
     }
 
     /// Like [`Region::form`], but never inlines a non-entry unit at any PC in `stops` (so control
-    /// always exits to the host dispatcher before entering those PCs).
-    pub fn form_with_stops<B: Bus>(bus: &mut B, pc: u32, key: Key, stops: &[u32]) -> Option<Self> {
+    /// always exits to the host dispatcher before entering those PCs), nor at one that another region
+    /// `has` under its key.
+    pub fn form_with_stops<B: Bus>(
+        bus: &mut B,
+        pc: u32,
+        key: Key,
+        stops: &[u32],
+        has: &HashSet<(u32, Key)>,
+    ) -> Option<Self> {
+        // Where units start is known only when all are found: the second time they end there.
+        let first = Self::form_once(bus, pc, key, stops, has, &HashSet::new())?;
+        let heads = first.index.keys().copied().collect();
+        Self::form_once(bus, pc, key, stops, has, &heads)
+    }
+
+    fn form_once<B: Bus>(
+        bus: &mut B,
+        pc: u32,
+        key: Key,
+        stops: &[u32],
+        has: &HashSet<(u32, Key)>,
+        heads: &HashSet<(u32, Key)>,
+    ) -> Option<Self> {
+        let out = |at: u32, key: Key| stops.contains(&at) || has.contains(&(at, key));
+        let ends = |at: u32, key: Key| out(at, key) || heads.contains(&(at, key));
         let window = Window::of(&bus.ram_regions());
         let mut region = Self { units: Vec::new(), index: HashMap::new(), returns: Vec::new(), window };
         let mut total = 0;
-        region.add(bus, pc, key, stops, &mut total)?;
+        region.add(bus, pc, key, &out, &ends, &mut total)?;
         let mut next = 0;
         while next < region.units.len() {
             for (succ_pc, succ_key) in region.successors(next) {
-                region.add(bus, succ_pc, succ_key, stops, &mut total);
+                region.add(bus, succ_pc, succ_key, &out, &ends, &mut total);
             }
             next += 1;
         }
@@ -307,10 +334,18 @@ impl Region {
         out
     }
 
-    /// Add the unit at `pc` under `key` if it is new and fits the bounds. Returns its index, or
-    /// `None` when it is not in the region.
-    fn add<B: Bus>(&mut self, bus: &mut B, pc: u32, key: Key, stop_pcs: &[u32], total: &mut usize) -> Option<usize> {
-        if !self.units.is_empty() && stop_pcs.contains(&pc) {
+    /// Add the unit at `pc` under `key` if it is new, fits the bounds and is not `out`; it ends before a
+    /// PC that `ends` names. Returns its index, or `None` when it is not in the region.
+    fn add<B: Bus>(
+        &mut self,
+        bus: &mut B,
+        pc: u32,
+        key: Key,
+        out: &impl Fn(u32, Key) -> bool,
+        ends: &impl Fn(u32, Key) -> bool,
+        total: &mut usize,
+    ) -> Option<usize> {
+        if !self.units.is_empty() && out(pc, key) {
             return None;
         }
         if let Some(&u) = self.index.get(&(pc, key)) {
@@ -319,7 +354,7 @@ impl Region {
         if self.units.len() >= MAX_REGION_UNITS {
             return None;
         }
-        let steps = discover_with_stops(bus, pc, key, stop_pcs);
+        let steps = discover_with_stops(bus, pc, key, |at| ends(at, key));
         if steps.is_empty() || *total + steps.len() > MAX_REGION_STEPS {
             return None;
         }

@@ -1016,7 +1016,7 @@ impl Jit {
         if !force_entry && !cached && !self.tier_up(pc, key, from_run) {
             return;
         }
-        let steps = discover::discover_with_stops(bus, pc, key, &self.extra_stops);
+        let steps = discover::discover_with_stops(bus, pc, key, |at| self.extra_stops.contains(&at));
         if steps.is_empty() {
             return;
         }
@@ -1330,7 +1330,7 @@ impl Jit {
 
     /// Compile the block at `pc` under `key` (a region of one unit).
     fn compile<B: Bus>(&mut self, bus: &mut B, pc: u32, key: Key) -> Option<u32> {
-        let steps = discover::discover_with_stops(bus, pc, key, &self.extra_stops);
+        let steps = discover::discover_with_stops(bus, pc, key, |at| self.extra_stops.contains(&at));
         if steps.is_empty() {
             return None;
         }
@@ -1343,13 +1343,12 @@ impl Jit {
 
     /// Form the region plan whose entry is `(pc, key)`, respecting loop/extra stops.
     fn build_region_plan<B: Bus>(&self, bus: &mut B, pc: u32, key: Key) -> Option<Region> {
-        if self.loop_stops && !self.proven_idle_stops.is_empty() {
-            let mut stops = self.extra_stops.clone();
+        let mut stops = self.extra_stops.clone();
+        if self.loop_stops {
             stops.extend(self.proven_idle_stops.iter().copied());
-            Region::form_with_stops(bus, pc, key, &stops)
-        } else {
-            Region::form_with_stops(bus, pc, key, &self.extra_stops)
         }
+        let has = self.regions.keys().copied().filter(|&k| k != (pc, key)).collect();
+        Region::form_with_stops(bus, pc, key, &stops, &has)
     }
 
     /// Form the region whose entry is `(pc, key)`. `None` when it cannot be formed or compiled.

@@ -30,12 +30,12 @@ pub struct StepInfo {
 /// Steps of the block starting at `pc` under `key`, read through `bus`. Empty when `pc` is odd,
 /// is not plain memory, or the first step cannot be included.
 pub fn discover<B: sh4::Bus>(bus: &mut B, pc: u32, key: Key) -> Vec<StepInfo> {
-    discover_with_stops(bus, pc, key, &[])
+    discover_with_stops(bus, pc, key, |_| false)
 }
 
-/// Like [`discover`], but stops block discovery before any non-entry PC in `stop_pcs` so the host
+/// Like [`discover`], but stops block discovery before any non-entry PC that `stop` names so the host
 /// dispatcher always observes entry to those PCs.
-pub fn discover_with_stops<B: sh4::Bus>(bus: &mut B, pc: u32, key: Key, stop_pcs: &[u32]) -> Vec<StepInfo> {
+pub fn discover_with_stops<B: sh4::Bus>(bus: &mut B, pc: u32, key: Key, stop: impl Fn(u32) -> bool) -> Vec<StepInfo> {
     let mut steps = Vec::new();
     if pc & 1 != 0 {
         return steps;
@@ -44,7 +44,7 @@ pub fn discover_with_stops<B: sh4::Bus>(bus: &mut B, pc: u32, key: Key, stop_pcs
     let fpu_disabled = key.fpu_disabled();
     let mut at = pc;
     while steps.len() < MAX_BLOCK_STEPS && at.wrapping_sub(page) < 0x1000 {
-        if !steps.is_empty() && stop_pcs.contains(&at) {
+        if !steps.is_empty() && stop(at) {
             break;
         }
         let phys = at & 0x1FFF_FFFF;
@@ -60,7 +60,7 @@ pub fn discover_with_stops<B: sh4::Bus>(bus: &mut B, pc: u32, key: Key, stop_pcs
         let slot = if delayed { bus.read16((at.wrapping_add(2)) & 0x1FFF_FFFF) } else { 0 };
         steps.push(StepInfo { pc: at, raw, delayed, slot });
         if let Some(next) = continuation(op, at, raw, slot, page, fpu_disabled, &steps) {
-            if stop_pcs.contains(&next) {
+            if stop(next) {
                 break;
             }
             at = next;

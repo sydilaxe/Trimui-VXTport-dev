@@ -1818,6 +1818,38 @@ fn region_across_two_pages_is_dropped_when_one_page_is_written() {
 }
 
 #[test]
+fn regions_have_each_step_once() {
+    use crate::Region;
+    use std::collections::HashSet;
+    let mut bus = TestBus::new();
+    bus.load(
+        0x0001_0000,
+        &[
+            0x7001, // add #1,r0
+            0x7101, // add #1,r1     0x10002: the branch below lands here, inside the first unit
+            0x4210, // dt r2
+            0x8BFC, // bf 0x10002
+            0x7301, // add #1,r3
+            0x4410, // dt r4         0x1000A
+            0x8BF8, // bf 0x10000
+            0xAFFB, // bra 0x10008
+            NOP,
+        ],
+    );
+    let key = Key::of(sr::MD, 0x0004_0001);
+    let pcs = |r: &Region| -> Vec<u32> { r.units.iter().flat_map(|u| u.steps.iter().map(|s| s.pc)).collect() };
+    let region = Region::form(&mut bus, 0x0001_0000, key).expect("a region");
+    let all = pcs(&region);
+    assert_eq!(all.len(), all.iter().collect::<HashSet<_>>().len(), "a step is there twice: {all:x?}");
+    assert!(region.target(0x0001_0002, key).is_some(), "the loop's head starts a unit");
+    // What another region has stays out.
+    let has = HashSet::from([(0x0001_0002, key)]);
+    let region = Region::form_with_stops(&mut bus, 0x0001_0008, key, &[], &has).expect("a region");
+    assert!(region.target(0x0001_0000, key).is_some());
+    assert!(!pcs(&region).contains(&0x0001_0002), "{:x?}", pcs(&region));
+}
+
+#[test]
 fn phase5_families_are_planned_inline() {
     // The opcodes phase 5 moved from the helper to inline code, in user and privileged mode, and
     // with the FPU disabled. Every one of them must be planned inline (or, where the FPU is
@@ -2866,7 +2898,9 @@ fn block_timing_native_loops_end_at_a_pass_end() {
                 let run =
                     compare_block_timed(backend, &[(0x1_0000, code.clone())], |_, _| {}, 200, region_hot, Some(cap), cap);
                 let out = run.first.expect("entered at cycle 0: compiled");
-                assert!(out.steps > before && (out.steps - before) % pass == 0, "cap {cap}: {} steps", out.steps);
+                // A region's unit ends where the loop starts, so its run may end there too.
+                let least = if region_hot == 0 { before + pass } else { before.max(1) };
+                assert!(out.steps >= least && (out.steps - before) % pass == 0, "cap {cap}: {} steps", out.steps);
                 assert!(out.cycles >= cap, "cap {cap}: the run stopped at {} before the cap", out.cycles);
                 if region_hot == 0 {
                     assert_eq!(out.entries, 1, "cap {cap}: the passes are native loop passes");
