@@ -17,6 +17,8 @@ use crate::dsp::{Chip, MAX_BATCH};
 pub const DELAY: usize = 2 * MAX_BATCH;
 /// Looks at the queue before the thread sleeps, or before a wait gives its core away.
 const SPINS: u32 = 300;
+/// How long [`rest`] sleeps between two looks: short beside the 0.3 ms that a batch takes the chip on a small ARM core.
+const REST: std::time::Duration = std::time::Duration::from_micros(30);
 /// Frames that wait before a sleeping thread is woken for them. A wake costs both threads as much as several
 /// frames; half of [`DELAY`] leaves the thread the other half to be on time.
 const WAKE_FRAMES: usize = DELAY / 2;
@@ -86,6 +88,20 @@ fn wait(ready: impl Fn() -> bool) {
     while !ready() {
         looks += 1;
         if looks < SPINS { std::hint::spin_loop() } else { std::thread::yield_now() }
+    }
+}
+
+/// [`wait`] for outputs that are due. The thread has frames enough to go on with then, so nothing is lost if this
+/// looks a little late, and the core rests: with little to play the machine waits here for much of its time.
+fn rest(ready: impl Fn() -> bool) {
+    for _ in 0..SPINS {
+        if ready() {
+            return;
+        }
+        std::hint::spin_loop();
+    }
+    while !ready() {
+        std::thread::sleep(REST);
     }
 }
 
@@ -215,7 +231,7 @@ impl ChipCell {
             take(&mut remote.late);
             while remote.late.len() < out.len() && seen != self.submitted {
                 remote.wake(&self.shared);
-                wait(|| self.shared.done.load(Ordering::Acquire) != seen);
+                rest(|| self.shared.done.load(Ordering::Acquire) != seen);
                 seen = self.shared.done.load(Ordering::Acquire);
                 take(&mut remote.late);
             }
