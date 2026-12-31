@@ -6,6 +6,7 @@
 # Needs Rust with the aarch64-unknown-linux-gnu target, cmake, and
 # `pip install ziglang==0.14.1 cargo-zigbuild`. Everything made here is in build/.
 
+STRIP ?= llvm-strip
 ZIG      ?= $(shell command -v zig 2>/dev/null || echo python3 -m ziglang)
 GLIBC    := 2.28
 ZTARGET  := aarch64-linux-gnu.$(GLIBC)
@@ -37,10 +38,11 @@ build/trimui/obj/%.o: %.c $(HDR) VERSION
 	@mkdir -p build/trimui/obj
 	$(ZIG) cc -target $(ZTARGET) -mcpu=$(CPU) $(CFLAGS) -I$(SDL_INC) -c $< -o $@
 
-# against a stand-in libSDL2-2.0.so.0: the device's own SDL2 is loaded at run time
+# $(APP).sym keeps the names, to read a profile.txt with. Linked against a stand-in libSDL2-2.0.so.0: the device's own SDL2 is loaded at run time
 build/trimui/$(APP): $(OBJ) build/sdl2/libSDL2-2.0.so.0 $(TARGET)/$(RTARGET)/release/libvxt_brick.a
-	$(ZIG) c++ -target $(ZTARGET) -mcpu=$(CPU) -o $@ $(OBJ) $(TARGET)/$(RTARGET)/release/libvxt_brick.a \
-		build/sdl2/libSDL2-2.0.so.0 -lm -lpthread -ldl -lunwind -Wl,--allow-shlib-undefined -s
+	$(ZIG) c++ -target $(ZTARGET) -mcpu=$(CPU) -o $@.sym $(OBJ) $(TARGET)/$(RTARGET)/release/libvxt_brick.a \
+		build/sdl2/libSDL2-2.0.so.0 -lm -lpthread -ldl -lunwind -Wl,--allow-shlib-undefined
+	$(STRIP) --strip-all -o $@ $@.sym
 
 build/sdl2/libSDL2-2.0.so.0: tools/mksdlstub.py $(SRC)
 	@mkdir -p build/sdl2

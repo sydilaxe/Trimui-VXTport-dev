@@ -100,7 +100,7 @@ pub(crate) enum Chip {
 impl Chip {
     /// A chip in power-on state, in `engine`, with the board's 44.1 kHz external clock present
     /// (required by VC-1 D-50, which leaves ESP internal clock bit `cfg[2].7` clear).
-    fn power_on(engine: DspEngine, background: bool) -> Self {
+    pub(crate) fn power_on(engine: DspEngine, background: bool) -> Self {
         match engine {
             DspEngine::Interpreter => {
                 let mut c = Box::new(Esp19::new());

@@ -57,7 +57,8 @@ what you want to keep for good.
 ## Is it fast enough?
 
 Play, and look at the numbers at the bottom right: the percent must stay below 100, and `drops` should stay still.
-*Engine threads* in the menu sets how the engine shares its work between the cores. *Speed test* tries every way and
+*Engine threads* in the menu sets how the engine shares its work between the cores; the engine restarts when you
+leave the menu. *Effects apart* is the fastest on a Brick Pro: more threads for the voices cost more than they save. *Speed test* tries every way and
 writes `speed.txt` in the app's folder. `log.txt` there has the details of the last run, `sysinfo.txt` the state of the
 system. On the first Brick Pro tried, 1.0.1 needed about twice real time to play: it is not fast enough yet.
 

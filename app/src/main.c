@@ -20,12 +20,14 @@
 #include <strings.h>
 #include <linux/perf_event.h>
 #include <pthread.h>
+#include <signal.h>
 #include <sys/ioctl.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
 #include <time.h>
+#include <ucontext.h>
 #include <unistd.h>
 
 #include "../vxt.h"
@@ -57,7 +59,7 @@ static int env_int(const char *n, int def)
 static struct {
     int system, fill, pen, sharing; /* sharing: how the engine uses the cores, see sharing_names */
     char samples[PATHN], cards[PATHN], projects[PATHN], card[PATHN];
-} set = {.system = VXT_VSYNTH, .fill = 1024, .pen = 1, .sharing = 3, .samples = "samples", .cards = "cards", .projects = "projects"};
+} set = {.system = VXT_VSYNTH, .fill = 1024, .pen = 1, .sharing = 1, .samples = "samples", .cards = "cards", .projects = "projects"};
 
 static void settings_load(void)
 {
@@ -72,7 +74,7 @@ static void settings_load(void)
         if (!strcmp(line, "system")) set.system = atoi(v);
         if (!strcmp(line, "fill")) set.fill = atoi(v);
         if (!strcmp(line, "pen")) set.pen = atoi(v);
-        if (!strcmp(line, "sharing")) set.sharing = SDL_max(0, SDL_min(4, atoi(v)));
+        if (!strcmp(line, "threads")) set.sharing = SDL_max(0, SDL_min(4, atoi(v)));
         if (!strcmp(line, "samples") && *v) snprintf(set.samples, sizeof set.samples, "%s", v);
         if (!strcmp(line, "cards") && *v) snprintf(set.cards, sizeof set.cards, "%s", v);
         if (!strcmp(line, "projects") && *v) snprintf(set.projects, sizeof set.projects, "%s", v);
@@ -91,7 +93,7 @@ static void settings_save(void)
     FILE *f = fopen("settings.part", "w");
     if (!f)
         return;
-    fprintf(f, "system=%d\nfill=%d\npen=%d\nsharing=%d\nsamples=%s\ncards=%s\nprojects=%s\ncard=%s\n", set.system, set.fill, set.pen, set.sharing, set.samples,
+    fprintf(f, "system=%d\nfill=%d\npen=%d\nthreads=%d\nsamples=%s\ncards=%s\nprojects=%s\ncard=%s\n", set.system, set.fill, set.pen, set.sharing, set.samples,
             set.cards, set.projects, set.card);
     int bad = ferror(f);
     if (fclose(f) == 0 && !bad)
@@ -233,7 +235,7 @@ static int find_package(int *sit)
     return found;
 }
 
-static const char *const sharing_names[] = {"one", "effects apart", "+ 1 for voices", "+ 2 for voices", "+ 3 for voices"};
+static const char *const sharing_names[] = {"one", "effects apart (best)", "+ 1 for voices", "+ 2 for voices", "+ 3 for voices"};
 static const char *const system_names[] = {"V-Synth", "VC-1 (D-50)", "VC-2 (Vocal Designer)"};
 
 static void state_path(char *out, int n) { snprintf(out, (size_t)n, "cache/state-%d.vxs", set.system); }
@@ -461,6 +463,9 @@ static void backdrop(void)
 /* ================================================================ lists: the menu and the file browser */
 enum { PAGE_SYNTH, PAGE_MENU, PAGE_FILES };
 static int page = PAGE_SYNTH, quit, naming_card;
+/* What the menu shows for the two choices that need a restart of the engine: it takes seconds, so it comes once,
+ * when the menu is left (menu_leave) */
+static int want_system, want_sharing;
 
 enum { M_SAMPLES, M_LOAD, M_SAVE, M_CARD, M_NEWCARD, M_EJECT, M_SYSTEM, M_FILL, M_HELPERS, M_STICK, M_AUDIO, M_SPEED, M_FRESH, M_QUIT, M_COUNT };
 static int menu_sel;
@@ -474,11 +479,11 @@ static void menu_row(int i, char *l, char *v, int n)
     snprintf(l, (size_t)n, "%s", names[i]);
     v[0] = 0;
     if (i == M_SYSTEM)
-        snprintf(v, (size_t)n, "< %s >", system_names[set.system]);
+        snprintf(v, (size_t)n, "< %s >", system_names[want_system]);
     if (i == M_FILL)
         snprintf(v, (size_t)n, "< %d ms >", (set.fill * 1000 + RATE / 2) / RATE);
     if (i == M_HELPERS)
-        snprintf(v, (size_t)n, "< %s >", sharing_names[set.sharing]);
+        snprintf(v, (size_t)n, "< %s >", sharing_names[want_sharing]);
     if (i == M_STICK)
         snprintf(v, (size_t)n, "< %s >", set.pen ? "pen on the screen" : "Time Trip pad");
     if (i == M_EJECT) {
@@ -626,14 +631,30 @@ static void files_button(int b)
         page = PAGE_MENU;
 }
 
+static void menu_open(void)
+{
+    page = PAGE_MENU;
+    want_system = set.system;
+    want_sharing = set.sharing;
+}
+
+static void menu_leave(void)
+{
+    page = PAGE_SYNTH;
+    if (want_system == set.system && want_sharing == set.sharing)
+        return;
+    engine_stop(1);
+    set.system = want_system;
+    set.sharing = want_sharing;
+    settings_save();
+    engine_start();
+}
+
 static void menu_change(int i, int d)
 {
     static const int fills[] = {128, 256, 384, 512, 768, 1024, 1536, 2048, 3072, 4096};
-    if (i == M_SYSTEM) {
-        engine_stop(1);
-        set.system = (set.system + d + 3) % 3;
-        engine_start();
-    }
+    if (i == M_SYSTEM)
+        want_system = (want_system + d + 3) % 3;
     if (i == M_FILL) {
         int k = 0;
         while (k < 9 && fills[k] < set.fill)
@@ -642,11 +663,8 @@ static void menu_change(int i, int d)
         if (vxt)
             vxt_set_fill(vxt, set.fill);
     }
-    if (i == M_HELPERS) {
-        engine_stop(1);
-        set.sharing = (set.sharing + d + 5) % 5;
-        engine_start();
-    }
+    if (i == M_HELPERS)
+        want_sharing = (want_sharing + d + 5) % 5;
     if (i == M_STICK)
         set.pen = !set.pen;
     settings_save();
@@ -705,6 +723,113 @@ static int counter(unsigned long long config)
     return (int)syscall(SYS_perf_event_open, &a, 0, -1, -1, 0);
 }
 
+/* A profile of the speed test, for profile.txt: a timer on a thread's own processor time stops it some hundred times
+ * a second, and the handler keeps where it was. The file has addresses and, where the engine's compiled code was
+ * busy, the few instructions around them. */
+enum { PROF_THREADS = 2, PROF_MAX = 20000 };
+static struct { uintptr_t pc, lr; } prof_at[PROF_THREADS][PROF_MAX];
+static atomic_int prof_n[PROF_THREADS];
+static timer_t prof_timer[PROF_THREADS];
+static int prof_made[PROF_THREADS];
+
+static void prof_hit(int sig, siginfo_t *si, void *context)
+{
+    (void)sig;
+    const ucontext_t *u = context;
+    int t = si->si_value.sival_int & 1, i = atomic_fetch_add(&prof_n[t], 1);
+    if (i < PROF_MAX) {
+#ifdef __aarch64__
+        prof_at[t][i].pc = (uintptr_t)u->uc_mcontext.pc;
+        prof_at[t][i].lr = (uintptr_t)u->uc_mcontext.regs[30];
+#else
+        prof_at[t][i].pc = (uintptr_t)u->uc_mcontext.gregs[REG_RIP];
+        prof_at[t][i].lr = 0;
+#endif
+    }
+}
+
+/* t 0: this thread; 1: the effects chip's */
+static void prof_start(int t)
+{
+    pid_t tid = (pid_t)syscall(SYS_gettid);
+    if (t) {
+        DIR *d = opendir("/proc/self/task");
+        tid = 0;
+        for (struct dirent *e; d && (e = readdir(d));) {
+            char path[300], name[32] = "";
+            snprintf(path, sizeof path, "/proc/self/task/%s/comm", e->d_name);
+            FILE *f = fopen(path, "r");
+            if (f && fgets(name, sizeof name, f) && !strncmp(name, "vxt-esp", 7))
+                tid = (pid_t)atoi(e->d_name);
+            if (f)
+                fclose(f);
+        }
+        if (d)
+            closedir(d);
+    }
+    atomic_store(&prof_n[t], 0);
+    if (!tid)
+        return;
+    struct sigaction sa = {.sa_flags = SA_SIGINFO | SA_RESTART};
+    sa.sa_sigaction = prof_hit;
+    sigaction(SIGPROF, &sa, NULL);
+    struct sigevent ev = {.sigev_notify = SIGEV_THREAD_ID, .sigev_signo = SIGPROF};
+    ev.sigev_value.sival_int = t;
+    ev._sigev_un._tid = tid;
+    clockid_t clock = (clockid_t)((~(unsigned)tid << 3) | 6); /* the thread's processor time, as the kernel names it */
+    struct itimerspec it = {{0, 1000000}, {0, 1000000}};
+    prof_made[t] = timer_create(clock, &ev, &prof_timer[t]) == 0;
+    if (prof_made[t])
+        timer_settime(prof_timer[t], 0, &it, NULL);
+}
+
+static int by_pc(const void *a, const void *b)
+{
+    return memcmp(a, b, sizeof(uintptr_t)) ? (*(const uintptr_t *)a > *(const uintptr_t *)b ? 1 : -1) : 0;
+}
+
+static void prof_end(FILE *f, const char *line)
+{
+    for (int t = 0; t < PROF_THREADS; t++) {
+        if (prof_made[t])
+            timer_delete(prof_timer[t]);
+        prof_made[t] = 0;
+    }
+    char maps[512];
+    FILE *m = fopen("/proc/self/maps", "r");
+    fprintf(f, "== %s\n", line);
+    struct { uintptr_t from, to; } jit[256];
+    int njit = 0;
+    while (m && fgets(maps, sizeof maps, m)) {
+        unsigned long a, b;
+        char x[8], file[256] = "";
+        if (sscanf(maps, "%lx-%lx %7s %*s %*s %*s %255s", &a, &b, x, file) < 3 || x[2] != 'x')
+            continue;
+        fprintf(f, "map %s", maps);
+        if (!file[0] && x[0] == 'r' && njit < 256)
+            jit[njit].from = a, jit[njit++].to = b;
+    }
+    if (m)
+        fclose(m);
+    for (int t = 0; t < PROF_THREADS; t++) {
+        int n = SDL_min(atomic_load(&prof_n[t]), PROF_MAX);
+        fprintf(f, "thread %d: %d samples\n", t, n);
+        qsort(prof_at[t], (size_t)n, sizeof prof_at[t][0], by_pc);
+        for (int i = 0, k; i < n; i = k) {
+            for (k = i; k < n && prof_at[t][k].pc == prof_at[t][i].pc;)
+                k++;
+            fprintf(f, "%d %lx %lx", k - i, (unsigned long)prof_at[t][i].pc, (unsigned long)prof_at[t][i].lr);
+            for (int j = 0; j < njit && k - i > 1; j++) /* compiled code: the instructions around it */
+                if (prof_at[t][i].pc >= jit[j].from + 16 && prof_at[t][i].pc + 16 < jit[j].to)
+                    for (int w = -4; w < 4; w++)
+                        fprintf(f, " %08x", ((const uint32_t *)prof_at[t][i].pc)[w]);
+            fputc('\n', f);
+        }
+    }
+    fflush(f);
+}
+
+static FILE *prof_file;
 static int counters[4];
 static unsigned long long counted[4];
 
@@ -712,6 +837,13 @@ static void speed_line(const char *line, int pc, void *ud)
 {
     (void)ud;
     unsigned long long v[4] = {0};
+    if (!strcmp(line, "profile")) { /* the next line is the end of a longer stretch */
+        prof_start(0);
+        prof_start(1);
+        return;
+    }
+    if (prof_file && (prof_made[0] || prof_made[1]))
+        prof_end(prof_file, line);
     fprintf(speed_file, "%s", line);
     for (int i = 0; i < 4; i++)
         if (counters[i] >= 0 && read(counters[i], &v[i], 8) != 8)
@@ -737,7 +869,11 @@ static void *speed_run(void *ud)
     speed_clock("before");
     for (int i = 0; i < 4; i++)
         counters[i] = counter(what[i]);
+    prof_file = fopen("profile.txt", "w");
     int bad = vxt_speed_test(package, "cache", speed_line, NULL);
+    if (prof_file)
+        fclose(prof_file);
+    prof_file = NULL;
     for (int i = 0; i < 4; i++)
         if (counters[i] >= 0)
             close(counters[i]);
@@ -770,7 +906,7 @@ static void speed_tick(void)
     atomic_store(&speed_on, 0);
     page = PAGE_SYNTH;
     engine_start();
-    say(bad != NULL, bad ? "the speed test failed: see speed.txt" : "done: the result is in speed.txt");
+    say(bad != NULL, bad ? "the speed test failed: see speed.txt" : "done: the results are in speed.txt and profile.txt");
 }
 
 static void menu_button(int b)
@@ -781,9 +917,13 @@ static void menu_button(int b)
     if (b == BI_LEFT || b == BI_RIGHT)
         menu_change(i, b == BI_LEFT ? -1 : 1);
     if (b == BI_B)
-        page = PAGE_SYNTH;
+        menu_leave();
     if (b != BI_A)
         return;
+    if (i != M_QUIT && i != M_SPEED && (want_system != set.system || want_sharing != set.sharing)) {
+        menu_leave(); /* first the restart: what else was chosen needs the new engine */
+        return;
+    }
     if (!ready && (i <= M_EJECT || i == M_FRESH)) {
         say(1, "the synth is not running yet");
         return;
@@ -804,7 +944,7 @@ static void menu_button(int b)
             vxt_card_eject(vxt);
         break;
     case M_AUDIO: page = PAGE_SYNTH, uap_open(1); break;
-    case M_SPEED: speed_start(); break;
+    case M_SPEED: set.sharing = want_sharing, settings_save(), speed_start(); break;
     case M_FRESH:
         if (SDL_GetTicks() < fresh_asked) {
             char st[64];
@@ -816,7 +956,7 @@ static void menu_button(int b)
         }
         fresh_asked = SDL_GetTicks() + 4000;
         break;
-    case M_QUIT: quit = 1; break;
+    case M_QUIT: set.sharing = want_sharing, settings_save(), quit = 1; break;
     default: menu_change(i, 1);
     }
 }
@@ -1138,7 +1278,12 @@ static void button(int b, int down)
         else if (uap_menu_release(now) == UAP_MENU_QUIT) {
             release_all();
             np_close();
-            page = page == PAGE_SYNTH ? PAGE_MENU : PAGE_SYNTH;
+            if (page == PAGE_SYNTH)
+                menu_open();
+            else if (page == PAGE_MENU)
+                menu_leave();
+            else
+                page = PAGE_SYNTH;
         }
         return;
     }

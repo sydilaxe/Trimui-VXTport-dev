@@ -65,7 +65,8 @@ fn measure(m: &mut Machine, ms: u64) -> String {
     )
 }
 
-fn one(snap: &Path, hash: &str, helpers: usize, effects: bool, say: &mut dyn FnMut(&str)) -> Result<(), String> {
+/// With `long`, each stretch is measured for some seconds, and `profile` is said before it.
+fn one(snap: &Path, hash: &str, helpers: usize, effects: bool, long: bool, say: &mut dyn FnMut(&str)) -> Result<(), String> {
     let mut m = cache::load_snapshot(snap, hash).map_err(|e| format!("no boot snapshot: {e}"))?;
     m.idle_skip = true;
     m.set_block_timing(true);
@@ -77,7 +78,14 @@ fn one(snap: &Path, hash: &str, helpers: usize, effects: bool, say: &mut dyn FnM
     m.board.irl_sources.clear();
     vxt_engine::setup::enable_audio(&mut m, vxt_engine::setup::AUDIO_PERIOD_CYCLES);
     run(&mut m, 200);
-    say(&format!("  silent           {}", measure(&mut m, 400)));
+    let ms = if long { 5000 } else { 600 };
+    let mut stretch = |m: &mut Machine, what: &str| {
+        if long {
+            say("profile");
+        }
+        say(&format!("  {what:15}  {}", measure(m, ms)));
+    };
+    stretch(&mut m, "silent");
     for patch in [0u8, 2] {
         m.board.soc.serial_rx_push(1, &[0xC0, patch]);
         run(&mut m, 300);
@@ -85,7 +93,7 @@ fn one(snap: &Path, hash: &str, helpers: usize, effects: bool, say: &mut dyn FnM
             m.board.soc.serial_rx_push(1, &[0x90, n, 100]);
         }
         run(&mut m, 500);
-        say(&format!("  patch {} 4 notes  {}", patch + 1, measure(&mut m, 700)));
+        stretch(&mut m, &format!("patch {} 4 notes", patch + 1));
         for n in CHORD {
             m.board.soc.serial_rx_push(1, &[0x80, n, 64]);
         }
@@ -107,9 +115,9 @@ pub unsafe extern "C" fn vxt_speed_test(
 ) -> c_int {
     // SAFETY: the caller's promise.
     let (Some(package), Some(cache_dir)) = (unsafe { text(package) }, unsafe { text(cache_dir) }) else { return -1 };
-    let ways = [(0, false), (0, true), (1, true), (2, true), (3, true)];
+    let ways = [(0, false), (0, true), (1, true)];
     let mut done = 0;
-    let mut say = |line: &str, done: usize| {
+    let say = |line: &str, done: usize| {
         let mut line = line.to_owned();
         let _ = line.write_char('\0');
         report(line.as_ptr().cast(), c_int::try_from(done * 100 / ways.len()).unwrap_or(0), ud);
@@ -125,7 +133,7 @@ pub unsafe extern "C" fn vxt_speed_test(
     for (helpers, effects) in ways {
         let own = if effects { "the effects on their own" } else { "the effects with the machine" };
         say(&format!("{helpers} voice helpers, {own}:"), done);
-        if let Err(e) = one(&snap, &hash, helpers, effects, &mut |line| say(line, done)) {
+        if let Err(e) = one(&snap, &hash, helpers, effects, helpers == 0 && effects, &mut |line| say(line, done)) {
             say(&e, done);
             return -1;
         }
