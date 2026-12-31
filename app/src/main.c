@@ -652,7 +652,7 @@ static void draw_box(const char *title, const char *hint)
 
 static void draw_menu(void)
 {
-    draw_box("VXT BRICK", "A choose  left/right change  B back  hold MENU: audio");
+    draw_box("VXT BRICK " VX_VERSION, "A choose  left/right change  B back  hold MENU: audio");
     for (int i = 0; i < M_COUNT; i++) {
         char l[200], v[200];
         int y = 68 + i * 32;
@@ -1037,7 +1037,7 @@ int main(void)
     /* the engine has four threads of its own: every core for them, brickio's audio thread comes first by priority */
     setenv("VX_PIN", "0", 0);
     ua_pin("VX");
-    perf_init("VX", NULL);
+    perf_init("VX", VX_VERSION);
     settings_load();
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_JOYSTICK) < 0) {

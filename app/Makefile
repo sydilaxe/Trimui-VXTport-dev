@@ -24,6 +24,8 @@ VPATH    := src lib/brickio
 CFLAGS   ?= -O2
 CFLAGS   += -std=gnu11 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -Isrc -Ilib/brickio
 RUST     := $(shell find ../crates -name '*.rs' -o -name '*.cpp' -o -name '*.h' -o -name Cargo.toml)
+VERSION  := $(shell cat VERSION)
+CFLAGS   += -DVX_VERSION='"$(VERSION)"'
 STAGE    := build/mux/$(NAME)
 
 all: build/trimui/$(APP)
@@ -31,7 +33,7 @@ all: build/trimui/$(APP)
 $(TARGET)/$(RTARGET)/release/libvxt_brick.a: $(RUST)
 	cd .. && cargo zigbuild --release --target $(RTARGET).$(GLIBC) -p vxt-brick
 
-build/trimui/obj/%.o: %.c $(HDR)
+build/trimui/obj/%.o: %.c $(HDR) VERSION
 	@mkdir -p build/trimui/obj
 	$(ZIG) cc -target $(ZTARGET) -mcpu=$(CPU) $(CFLAGS) -I$(SDL_INC) -c $< -o $@
 
@@ -58,7 +60,7 @@ build/desktop/$(APP): $(SRC) $(HDR) $(TARGET)/release/libvxt_brick.a
 package: build/trimui/$(APP)
 	mkdir -p $(STAGE)/glyph $(STAGE)/os $(STAGE)/samples $(STAGE)/cards
 	cp build/trimui/$(APP) package/launch.sh package/mux_launch.sh package/wake_screen.sh tools/sysinfo.sh \
-		lib/brickio/kmod/*.ko ../LICENSE README.md $(STAGE)/
+		lib/brickio/kmod/*.ko ../LICENSE README.md VERSION $(STAGE)/
 	cp package/glyph/$(APP).svg $(STAGE)/glyph/
 	cp package/os.txt $(STAGE)/os/README.txt
 	echo "WAV and AIFF files to import" > $(STAGE)/samples/README.txt
