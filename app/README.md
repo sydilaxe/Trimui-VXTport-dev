@@ -4,8 +4,7 @@ The [vxt](https://github.com/zerosize-audio/vxt) V-Synth XT emulator as a standa
 on MustardOS. The synth's own screen fills the display and the buttons are its front panel. Sound and MIDI go
 straight to a USB interface through [brickio](lib/brickio), with no host, plugin window or mouse between.
 
-**Not yet run on a Brick.** It was built and tried on a PC. Whether a Brick Pro keeps up in real time, and with how
-many voices, is unknown until someone measures it: see [Is it fast enough?](#is-it-fast-enough)
+**It runs on a Brick Pro, but not yet fast enough to play**: see [Is it fast enough?](#is-it-fast-enough)
 
 ## Install
 
@@ -57,8 +56,10 @@ what you want to keep for good.
 
 ## Is it fast enough?
 
-Play, and look at the numbers at the bottom right: `drops` should stay still. `log.txt` in the app's folder has the
-details, and `sysinfo.txt` the state of the system. `VX_HELPERS` in `launch.sh` sets how many threads render voices.
+Play, and look at the numbers at the bottom right: the percent must stay below 100, and `drops` should stay still.
+*Engine threads* in the menu sets how the engine shares its work between the cores. *Speed test* tries every way and
+writes `speed.txt` in the app's folder. `log.txt` there has the details of the last run, `sysinfo.txt` the state of the
+system. On the first Brick Pro tried, 1.0.1 needed about twice real time to play: it is not fast enough yet.
 
 ## Build
 

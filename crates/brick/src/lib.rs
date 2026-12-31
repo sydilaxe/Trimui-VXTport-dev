@@ -3,6 +3,8 @@
 //! The app's main thread owns the [`EngineHandle`]; the audio thread owns the [`AudioPort`]. Nothing here is
 //! shared between them but atomics.
 
+mod speed;
+
 use std::cell::UnsafeCell;
 use std::ffi::{CStr, c_char, c_int};
 use std::path::{Path, PathBuf};
@@ -106,7 +108,7 @@ pub unsafe extern "C" fn vxt_start(c: *const VxtConfig) -> *mut Vxt {
         },
         options: Options {
             voice_helpers: usize::try_from(c.voice_helpers).unwrap_or(0).min(3),
-            dsp_thread: true,
+            dsp_thread: c.voice_helpers >= 0,
             target_fill_frames: fill,
             max_grow_frames: MAX_FILL,
             preroll_frames: MAX_FILL,

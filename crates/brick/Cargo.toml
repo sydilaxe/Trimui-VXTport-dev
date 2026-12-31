@@ -11,6 +11,7 @@ publish.workspace = true
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]
+machine = { path = "../machine" }
 vxt-engine = { path = "../engine" }
 
 # The C interface needs `unsafe`; every block says why it is sound.

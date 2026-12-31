@@ -62,12 +62,13 @@ pub(crate) fn entry_points(
     cache_dir: &Path,
     hash: &str,
     stop: &AtomicBool,
+    progress: &dyn Fn(f32),
 ) -> Result<Option<Vec<(u32, Key)>>, String> {
     let path = cache_dir.join(format!("{hash}-v{}-jit-hot{hot_after}.keys", machine::SNAPSHOT_VERSION));
     if let Ok(keys) = read_keys(&path) {
         return Ok(Some(keys));
     }
-    let Some(keys) = record(base, hot_after, stop)? else {
+    let Some(keys) = record(base, hot_after, stop, progress)? else {
         return Ok(None);
     };
     // The cache is an optimisation: a failed write only means the session runs again next time.
@@ -96,7 +97,12 @@ fn script() -> Vec<(f64, Vec<u8>)> {
 }
 
 /// Run the session on a fork of `base` with the JIT on, and list the blocks it compiled.
-fn record(base: &Machine, hot_after: u32, stop: &AtomicBool) -> Result<Option<Vec<(u32, Key)>>, String> {
+fn record(
+    base: &Machine,
+    hot_after: u32,
+    stop: &AtomicBool,
+    progress: &dyn Fn(f32),
+) -> Result<Option<Vec<(u32, Key)>>, String> {
     // The fork keeps the base's timing mode (`Machine::fork`), so its JIT runs as the live one does.
     let mut fork = base.fork()?;
     fork.enable_jit()?;
@@ -122,6 +128,8 @@ fn record(base: &Machine, hot_after: u32, stop: &AtomicBool) -> Result<Option<Ve
         let target = script_end.min(fork.cycles + CHUNK_CYCLES).max(fork.cycles + 1);
         fork.run_cycles(target);
         fork.board.dsp.clear_capture();
+        #[allow(clippy::cast_precision_loss, reason = "a percentage")]
+        progress((fork.cycles - origin) as f32 / (end - origin) as f32 * 100.0);
     }
     Ok(fork.jit.as_ref().map(|j| j.block_keys()))
 }
@@ -295,7 +303,9 @@ pub(crate) fn warm_up(
     let warm_hot = WARM_HOT_AFTER.max(hot);
     // A failed scripted session leaves the learned list alone; it is still queued.
     let mut keys = if card == CardMode::VSynth {
-        match entry_points(m, warm_hot, cache_dir, hash, stop) {
+        // The scripted session runs once, on a first start, and can take a minute on a slow machine.
+        let progress = |percent: f32| shared.set_status(Status::Compiling { percent: percent.min(100.0) / 2.0 });
+        match entry_points(m, warm_hot, cache_dir, hash, stop, &progress) {
             Ok(Some(keys)) => keys,
             Ok(None) => return HashSet::new(),
             Err(_) => Vec::new(),
@@ -321,12 +331,16 @@ pub(crate) fn warm_up(
         let writable = jit.code_cache().is_some_and(sh4_jit::code_cache::CodeCache::is_writable);
         if writable && is_full_compile(compiles, keys.len()) {
             let since = Instant::now();
-            shared.set_status(Status::Compiling { percent: 0.0 });
+            // After a scripted session this is the second half.
+            let from = if matches!(shared.status(), Status::Compiling { .. }) { 50.0 } else { 0.0 };
+            shared.set_status(Status::Compiling { percent: from });
             let mut wait = CompileWait::new(jit.pending_jobs(), since);
             while !stop.load(Ordering::Relaxed) {
                 let left = jit.drain_for(board, Duration::from_millis(50));
                 match wait.step(left, Instant::now()) {
-                    Some(percent) => shared.set_status(Status::Compiling { percent }),
+                    Some(percent) => {
+                        shared.set_status(Status::Compiling { percent: from + percent * (100.0 - from) / 100.0 });
+                    }
                     None => break,
                 }
             }

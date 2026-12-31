@@ -17,9 +17,14 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <linux/perf_event.h>
+#include <pthread.h>
+#include <sys/ioctl.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "../vxt.h"
@@ -49,9 +54,9 @@ static int env_int(const char *n, int def)
 
 /* ================================================================ settings */
 static struct {
-    int system, fill, pen;
+    int system, fill, pen, sharing; /* sharing: how the engine uses the cores, see sharing_names */
     char samples[PATHN], cards[PATHN], projects[PATHN], card[PATHN];
-} set = {.system = VXT_VSYNTH, .fill = 1024, .pen = 1, .samples = "samples", .cards = "cards", .projects = "projects"};
+} set = {.system = VXT_VSYNTH, .fill = 1024, .pen = 1, .sharing = 3, .samples = "samples", .cards = "cards", .projects = "projects"};
 
 static void settings_load(void)
 {
@@ -66,6 +71,7 @@ static void settings_load(void)
         if (!strcmp(line, "system")) set.system = atoi(v);
         if (!strcmp(line, "fill")) set.fill = atoi(v);
         if (!strcmp(line, "pen")) set.pen = atoi(v);
+        if (!strcmp(line, "sharing")) set.sharing = SDL_max(0, SDL_min(4, atoi(v)));
         if (!strcmp(line, "samples") && *v) snprintf(set.samples, sizeof set.samples, "%s", v);
         if (!strcmp(line, "cards") && *v) snprintf(set.cards, sizeof set.cards, "%s", v);
         if (!strcmp(line, "projects") && *v) snprintf(set.projects, sizeof set.projects, "%s", v);
@@ -84,7 +90,7 @@ static void settings_save(void)
     FILE *f = fopen("settings.part", "w");
     if (!f)
         return;
-    fprintf(f, "system=%d\nfill=%d\npen=%d\nsamples=%s\ncards=%s\nprojects=%s\ncard=%s\n", set.system, set.fill, set.pen, set.samples,
+    fprintf(f, "system=%d\nfill=%d\npen=%d\nsharing=%d\nsamples=%s\ncards=%s\nprojects=%s\ncard=%s\n", set.system, set.fill, set.pen, set.sharing, set.samples,
             set.cards, set.projects, set.card);
     int bad = ferror(f);
     if (fclose(f) == 0 && !bad)
@@ -189,6 +195,7 @@ static char package[PATHN];
 static int state, percent; /* vxt_status */
 static char trouble[300];
 static int was_ready;
+static Uint32 started_at;
 
 static int has_ext(const char *name, const char *const *exts)
 {
@@ -225,6 +232,7 @@ static int find_package(int *sit)
     return found;
 }
 
+static const char *const sharing_names[] = {"one", "effects apart", "+ 1 for voices", "+ 2 for voices", "+ 3 for voices"};
 static const char *const system_names[] = {"V-Synth", "VC-1 (D-50)", "VC-2 (Vocal Designer)"};
 
 static void state_path(char *out, int n) { snprintf(out, (size_t)n, "cache/state-%d.vxs", set.system); }
@@ -236,8 +244,9 @@ static void engine_start(void)
     mkdir("cache", 0755);
     VxtConfig c = {.package = package, .cache_dir = "cache", .state = access(st, R_OK) == 0 ? st : NULL,
                    .card = access(set.card, R_OK) == 0 ? set.card : NULL, .system = set.system,
-                   .voice_helpers = env_int("VX_HELPERS", 2), .fill = set.fill};
+                   .voice_helpers = env_int("VX_HELPERS", set.sharing - 1), .fill = set.fill};
     was_ready = 0;
+    started_at = SDL_GetTicks();
     state = VXT_STARTING;
     vxt = vxt_start(&c);
     if (!vxt)
@@ -286,7 +295,12 @@ static void engine_tick(void)
 {
     if (!vxt)
         return;
+    int was = state;
     state = vxt_status(vxt, &percent, trouble, sizeof trouble);
+    if (state != was) {
+        static const char *const names[] = {"starting", "booting", "loading", "preparing", "ready", "failed"};
+        perf_log("APP", "engine: %s after %u ms %s", names[state], SDL_GetTicks() - started_at, trouble);
+    }
     if (state == VXT_READY && !was_ready) {
         was_ready = 1;
         raise_threads();
@@ -428,21 +442,23 @@ static void backdrop(void)
 enum { PAGE_SYNTH, PAGE_MENU, PAGE_FILES };
 static int page = PAGE_SYNTH, quit, naming_card;
 
-enum { M_SAMPLES, M_LOAD, M_SAVE, M_CARD, M_NEWCARD, M_EJECT, M_SYSTEM, M_FILL, M_STICK, M_AUDIO, M_FRESH, M_QUIT, M_COUNT };
+enum { M_SAMPLES, M_LOAD, M_SAVE, M_CARD, M_NEWCARD, M_EJECT, M_SYSTEM, M_FILL, M_HELPERS, M_STICK, M_AUDIO, M_SPEED, M_FRESH, M_QUIT, M_COUNT };
 static int menu_sel;
 static Uint32 fresh_asked;
 
 static void menu_row(int i, char *l, char *v, int n)
 {
     static const char *const names[M_COUNT] = {"Import samples ...", "Load a project (.prj) ...", "Save project", "Insert a CompactFlash image ...",
-        "New CompactFlash image ...", "Eject the card", "System", "Latency", "Right stick", "Audio settings ...",
-        "Forget the synth's memory", "Quit"};
+        "New CompactFlash image ...", "Eject the card", "System", "Latency", "Engine threads", "Right stick", "Audio settings ...",
+        "Speed test (2 minutes)", "Forget the synth's memory", "Quit"};
     snprintf(l, (size_t)n, "%s", names[i]);
     v[0] = 0;
     if (i == M_SYSTEM)
         snprintf(v, (size_t)n, "< %s >", system_names[set.system]);
     if (i == M_FILL)
         snprintf(v, (size_t)n, "< %d ms >", (set.fill * 1000 + RATE / 2) / RATE);
+    if (i == M_HELPERS)
+        snprintf(v, (size_t)n, "< %s >", sharing_names[set.sharing]);
     if (i == M_STICK)
         snprintf(v, (size_t)n, "< %s >", set.pen ? "pen on the screen" : "Time Trip pad");
     if (i == M_EJECT) {
@@ -606,9 +622,135 @@ static void menu_change(int i, int d)
         if (vxt)
             vxt_set_fill(vxt, set.fill);
     }
+    if (i == M_HELPERS) {
+        engine_stop(1);
+        set.sharing = (set.sharing + d + 5) % 5;
+        engine_start();
+    }
     if (i == M_STICK)
         set.pen = !set.pen;
     settings_save();
+}
+
+/* ---------------------------------------------------------------- the speed test, on a thread of its own */
+static atomic_int speed_on, speed_percent; /* 1: it runs, 2: it is over */
+static pthread_t speed_thread;
+static FILE *speed_file;
+
+static double now_s(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (double)t.tv_sec + (double)t.tv_nsec / 1e9;
+}
+
+/* the clock the processor really runs at: a chain of additions, one a cycle */
+static void *clock_mhz(void *out)
+{
+    double t = now_s();
+    unsigned long n = 20000000, x = 1;
+#ifdef __aarch64__
+    for (unsigned long i = 0; i < n; i++)
+        __asm__ volatile("add %0,%0,#1\nadd %0,%0,#1\nadd %0,%0,#1\nadd %0,%0,#1\nadd %0,%0,#1\nadd %0,%0,#1\nadd %0,%0,#1\n"
+                         "add %0,%0,#1\nadd %0,%0,#1\nadd %0,%0,#1\nadd %0,%0,#1\nadd %0,%0,#1\nadd %0,%0,#1\nadd %0,%0,#1\n"
+                         "add %0,%0,#1\nadd %0,%0,#1\n" : "+r"(x));
+    *(double *)out = (double)n * 16 / (now_s() - t) / 1e6;
+#else
+    (void)n, (void)x, (void)t;
+    *(double *)out = 0;
+#endif
+    return NULL;
+}
+
+static void speed_clock(const char *when)
+{
+    double mhz[4] = {0};
+    pthread_t t[4];
+    int n = 0;
+    clock_mhz(&mhz[0]);
+    fprintf(speed_file, "clock %s: one core %.0f MHz", when, mhz[0]);
+    while (n < 4 && pthread_create(&t[n], NULL, clock_mhz, &mhz[n]) == 0)
+        n++;
+    for (int i = 0; i < n; i++)
+        pthread_join(t[i], NULL);
+    fprintf(speed_file, ", four at once %.0f %.0f %.0f %.0f\n", mhz[0], mhz[1], mhz[2], mhz[3]);
+    fflush(speed_file);
+}
+
+/* the processor's own counters, for this thread and those it starts; -1 where the kernel has none */
+static int counter(unsigned long long config)
+{
+    struct perf_event_attr a = {.type = PERF_TYPE_HARDWARE, .size = sizeof a, .config = config, .inherit = 1,
+                                .exclude_kernel = 1, .exclude_hv = 1};
+    return (int)syscall(SYS_perf_event_open, &a, 0, -1, -1, 0);
+}
+
+static int counters[4];
+static unsigned long long counted[4];
+
+static void speed_line(const char *line, int pc, void *ud)
+{
+    (void)ud;
+    unsigned long long v[4] = {0};
+    fprintf(speed_file, "%s", line);
+    for (int i = 0; i < 4; i++)
+        if (counters[i] >= 0 && read(counters[i], &v[i], 8) != 8)
+            v[i] = 0;
+    if (line[0] == ' ' && v[0] > counted[0]) /* all since the line before: settling too */
+        fprintf(speed_file, "  | instructions a cycle %.2f, cache misses per 1000 %.1f, branch %.1f",
+                (double)(v[1] - counted[1]) / (double)(v[0] - counted[0]),
+                1e3 * (double)(v[2] - counted[2]) / (double)(v[1] - counted[1] + 1),
+                1e3 * (double)(v[3] - counted[3]) / (double)(v[1] - counted[1] + 1));
+    memcpy(counted, v, sizeof v);
+    fputc('\n', speed_file);
+    fflush(speed_file);
+    atomic_store(&speed_percent, pc);
+}
+
+static void *speed_run(void *ud)
+{
+    static const unsigned long long what[4] = {PERF_COUNT_HW_CPU_CYCLES, PERF_COUNT_HW_INSTRUCTIONS,
+                                               PERF_COUNT_HW_CACHE_MISSES, PERF_COUNT_HW_BRANCH_MISSES};
+    (void)ud;
+    fprintf(speed_file, "VXT Brick %s speed test: milliseconds of work per second of sound; it must stay below 1000\n",
+            VX_VERSION);
+    speed_clock("before");
+    for (int i = 0; i < 4; i++)
+        counters[i] = counter(what[i]);
+    int bad = vxt_speed_test(package, "cache", speed_line, NULL);
+    for (int i = 0; i < 4; i++)
+        if (counters[i] >= 0)
+            close(counters[i]);
+    speed_clock("after");
+    fclose(speed_file);
+    atomic_store(&speed_on, 2);
+    return bad ? &speed_on : NULL;
+}
+
+static void speed_start(void)
+{
+    if (atomic_load(&speed_on) || !(speed_file = fopen("speed.txt", "w")))
+        return;
+    engine_stop(1);
+    atomic_store(&speed_percent, 0);
+    atomic_store(&speed_on, 1);
+    if (pthread_create(&speed_thread, NULL, speed_run, NULL) != 0) {
+        fclose(speed_file);
+        atomic_store(&speed_on, 0);
+        engine_start();
+    }
+}
+
+static void speed_tick(void)
+{
+    if (atomic_load(&speed_on) != 2)
+        return;
+    void *bad;
+    pthread_join(speed_thread, &bad);
+    atomic_store(&speed_on, 0);
+    page = PAGE_SYNTH;
+    engine_start();
+    say(bad != NULL, bad ? "the speed test failed: see speed.txt" : "done: the result is in speed.txt");
 }
 
 static void menu_button(int b)
@@ -642,6 +784,7 @@ static void menu_button(int b)
             vxt_card_eject(vxt);
         break;
     case M_AUDIO: page = PAGE_SYNTH, uap_open(1); break;
+    case M_SPEED: speed_start(); break;
     case M_FRESH:
         if (SDL_GetTicks() < fresh_asked) {
             char st[64];
@@ -684,10 +827,10 @@ static void draw_menu(void)
     draw_box("VXT BRICK " VX_VERSION, "A choose  left/right change  B back  hold MENU: audio");
     for (int i = 0; i < M_COUNT; i++) {
         char l[200], v[200];
-        int y = 66 + i * 30;
+        int y = 62 + i * 26;
         menu_row(i, l, v, sizeof l);
         if (i == menu_sel)
-            gfx_fill(38, y - 5, 564, 28, C_SEL);
+            gfx_fill(38, y - 4, 564, 25, C_SEL);
         gfx_text(50, y, l, C_FG, FONT_SMALL);
         text_fit(590 - SDL_min(270, gfx_text_w(v, FONT_SMALL)), y, 270, v, C_ACC, 0);
     }
@@ -917,7 +1060,7 @@ static void draw_wait(int have, int sit)
                                        "then start the app again.", "", "It is not part of the app.", NULL};
     static const char *const mac[] = {"The \"os\" folder holds the Mac archive (.sit).", "This app reads the ZIP: the PC version of the",
                                       "update, or the .sit unpacked and zipped again.", NULL};
-    static const char *const first[] = {"The first start boots the real system.", "It takes a few minutes, once.", NULL};
+    static const char *const first[] = {"The first start boots the real system.", "It takes minutes, once: let it reach the synth's screen.", NULL};
     gfx_clear(C_BG);
     gfx_text((SCREEN_W - gfx_text_w("VXT BRICK", FONT_LARGE)) / 2, 120, "VXT BRICK", C_ACC, FONT_LARGE);
     if (!have) {
@@ -929,10 +1072,18 @@ static void draw_wait(int have, int sit)
     if (state == VXT_FAILED)
         snprintf(l, sizeof l, "%.60s", trouble);
     else
-        snprintf(l, sizeof l, state == VXT_BOOTING ? "Booting %d%%" : state == VXT_COMPILING ? "Preparing %d%%" : "Loading",
-                 percent);
+    {
+        Uint32 t = (SDL_GetTicks() - started_at) / 1000; /* it moves, so a long step does not look like a hang */
+        if (state == VXT_BOOTING && percent >= 99)
+            snprintf(l, sizeof l, "Saving the booted system   %u:%02u", t / 60, t % 60);
+        else if (state == VXT_BOOTING || state == VXT_COMPILING)
+            snprintf(l, sizeof l, "Step %d of 2: %s %d%%   %u:%02u", state == VXT_BOOTING ? 1 : 2,
+                     state == VXT_BOOTING ? "booting" : "preparing", percent, t / 60, t % 60);
+        else
+            snprintf(l, sizeof l, "Loading   %u:%02u", t / 60, t % 60);
+    }
     lines(210, now);
-    if (state == VXT_BOOTING) {
+    if (state == VXT_BOOTING || state == VXT_COMPILING) {
         gfx_rect(170, 250, 300, 16, 1, C_FRAME);
         gfx_fill(172, 252, 296 * SDL_max(0, SDL_min(100, percent)) / 100, 12, C_ACC);
         lines(300, first);
@@ -959,6 +1110,8 @@ static void button(int b, int down)
 {
     Uint32 now = SDL_GetTicks();
     held[b] = down;
+    if (atomic_load(&speed_on))
+        return;
     if (b == BI_MENU) {
         if (down)
             uap_menu_press(now);
@@ -996,6 +1149,8 @@ static void button(int b, int down)
 static void list_repeat(void)
 {
     static Uint32 next;
+    if (atomic_load(&speed_on))
+        return;
     int b = held[BI_UP] ? BI_UP : held[BI_DOWN] ? BI_DOWN : -1;
     Uint32 now = SDL_GetTicks();
     if (b < 0 || page == PAGE_SYNTH || uap_is_open() || np_is_open())
@@ -1125,6 +1280,7 @@ int main(void)
         for (int i = 0; i < n; i++)
             dial(&a[i]);
         list_repeat();
+        speed_tick();
         engine_tick();
         if (vxt && state == VXT_READY)
             sticks();
@@ -1138,7 +1294,13 @@ int main(void)
         if (vxt && state == VXT_READY)
             vxt_lcd(vxt, lcd);
         int over = page != PAGE_SYNTH || uap_is_open() || np_is_open(), waiting = !vxt || state != VXT_READY;
-        if (page == PAGE_MENU)
+        if (atomic_load(&speed_on)) {
+            char l[64];
+            const char *const now[] = {"Speed test", "", l, NULL};
+            snprintf(l, sizeof l, "%d%%", atomic_load(&speed_percent));
+            gfx_clear(C_BG);
+            lines(180, now);
+        } else if (page == PAGE_MENU)
             draw_menu();
         else if (page == PAGE_FILES)
             draw_files();
@@ -1166,6 +1328,8 @@ int main(void)
             SDL_WaitEventTimeout(NULL, (int)(frame - spent)); /* a button is acted on at once */
     }
 
+    if (atomic_load(&speed_on))
+        pthread_join(speed_thread, NULL);
     release_all();
     if (vxt && state == VXT_READY) {
         static const char *const bye[] = {"Keeping the synth's memory ...", NULL};

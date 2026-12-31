@@ -26,7 +26,7 @@ typedef struct {
     const char *state;     /* a file written by vxt_save_state to go on from, or NULL */
     const char *card;      /* a CompactFlash image to insert, or NULL */
     int system;            /* VXT_VSYNTH ... */
-    int voice_helpers;     /* threads that render voices beside the main one */
+    int voice_helpers;     /* threads that render voices beside the main one; -1: and the effects chip has none either */
     int fill;              /* frames kept ready ahead of the output */
 } VxtConfig;
 
@@ -73,6 +73,10 @@ void vxt_card_path(const Vxt *v, char *out, int n);
 
 /* write the synth's memory as it is now; waits up to a few seconds. 0 when it worked, else text says why not */
 int vxt_save_state(const Vxt *v, const char *path, char *text, int n);
+
+/* how long each thread takes for a second of sound, for each way to share the work: lines of text to report, with the
+ * percent done. A minute or so, on the calling thread, with no Vxt running. Needs the boot snapshot. 0 when it worked */
+int vxt_speed_test(const char *package, const char *cache_dir, void (*report)(const char *line, int percent, void *ud), void *ud);
 
 #ifdef __cplusplus
 }

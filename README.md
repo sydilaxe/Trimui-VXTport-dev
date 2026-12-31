@@ -3,7 +3,7 @@
 A port of [zerosize-audio/vxt](https://github.com/zerosize-audio/vxt), the Roland V-Synth XT emulator, to the
 TrimUI Brick Pro on MustardOS, as a standalone app.
 
-**Work in progress.** Nothing here has run on a Brick yet.
+**Work in progress.** It runs on a Brick Pro, but not yet fast enough to play.
 
 You need Roland's own OS update (V-Synth XT System Update 2.02). It is never part of this repository or of a release.
 

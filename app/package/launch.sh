@@ -16,7 +16,7 @@ export LD_LIBRARY_PATH="$LD_LIBRARY_PATH:/usr/lib"
 
 # Optional settings (remove the # to use one):
 # export VX_OS=/path/to/update.zip  # Roland's OS update, if it is not in os/
-# export VX_HELPERS=2          # threads that render voices beside the main one: 0 to 3
+# export VX_HELPERS=2          # threads that render voices beside the main one: 0 to 3, -1 for one thread in all
 # export VX_BUFFER=512         # bigger audio buffers if it crackles
 # export VX_AUDIO=internal     # always the speaker / headphones (default: a USB device when plugged in)
 # export VX_JOYMAP=A=1,B=0     # another firmware's button numbers
