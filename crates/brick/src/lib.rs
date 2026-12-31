@@ -109,6 +109,7 @@ pub unsafe extern "C" fn vxt_start(c: *const VxtConfig) -> *mut Vxt {
         options: Options {
             voice_helpers: usize::try_from(c.voice_helpers).unwrap_or(0).min(3),
             dsp_thread: c.voice_helpers >= 0,
+            low_memory: true,
             target_fill_frames: fill,
             max_grow_frames: MAX_FILL,
             preroll_frames: MAX_FILL,
@@ -441,7 +442,7 @@ pub unsafe extern "C" fn vxt_save_state(v: *const Vxt, path: *const c_char, out:
     // SAFETY: the caller's promise.
     let (v, path) = unsafe { (&*v, text(path)) };
     let Some(path) = path else { return -1 };
-    let saved = v.engine.request_state(Duration::from_secs(10)).map_err(|e| e.to_string()).and_then(|bytes| {
+    let saved = v.engine.request_state(Duration::from_secs(30)).map_err(|e| e.to_string()).and_then(|bytes| {
         // Written whole before it takes the old one's place.
         let part = format!("{path}.part");
         std::fs::write(&part, bytes).and_then(|()| std::fs::rename(&part, path)).map_err(|e| e.to_string())

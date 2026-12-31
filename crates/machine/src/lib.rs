@@ -481,6 +481,25 @@ impl Machine {
         let bytes = bincode::serde::encode_to_vec(self, bincode::config::standard()).map_err(|e| e.to_string())?;
         let (mut m, _): (Machine, usize) =
             bincode::serde::decode_from_slice(&bytes, bincode::config::standard()).map_err(|e| e.to_string())?;
+        drop(bytes);
+        self.finish_fork(&mut m)?;
+        Ok(m)
+    }
+
+    /// [`fork`](Self::fork) for a computer with little memory: the encoded state in between is
+    /// compressed, which takes longer.
+    ///
+    /// # Errors
+    /// As [`fork`](Self::fork).
+    pub fn fork_compact(&self) -> Result<Machine, String> {
+        let mut m = snapshot::load_from(self.snapshot_bytes().map_err(|e| e.to_string())?.as_slice())
+            .map_err(|e| e.to_string())?;
+        self.finish_fork(&mut m)?;
+        Ok(m)
+    }
+
+    /// The parts of [`fork`](Self::fork) that the encoded state does not hold.
+    fn finish_fork(&self, m: &mut Machine) -> Result<(), String> {
         m.stop_at = self.stop_at;
         m.set_block_timing(self.block_timing);
         m.idle_skip = self.idle_skip;
@@ -504,7 +523,7 @@ impl Machine {
             m.settle_voice_mod();
             m.voice_mod = Some(Box::default());
         }
-        Ok(m)
+        Ok(())
     }
 
     /// Write a compressed snapshot to `path`.

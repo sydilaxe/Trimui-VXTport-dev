@@ -109,6 +109,8 @@ pub(crate) fn run(
         shared.card_pending_in.fetch_sub(1, Ordering::AcqRel);
     }
     let outcome = (|| -> Result<()> {
+        let low_memory = config.options.low_memory;
+        shared.low_memory.store(low_memory, Ordering::Relaxed);
         let hash = cache::hash_file(&config.package)
             .with_context(|| format!("hashing {}", config.package.display()))?;
         fs::create_dir_all(&config.cache_dir)
@@ -129,13 +131,25 @@ pub(crate) fn run(
                 // A snapshot that does not open here (missing, an older build's plain file, or another
                 // computer's) is rebuilt first, so the saved state is not dropped for it. The machine this
                 // start boots is kept: it is the fallback when the file it wrote does not open.
-                if state::base_payload(&snap, &hash).is_err() {
+                let mut in_place = None;
+                let opens = if low_memory {
+                    // Reading it to see whether it opens would cost what restoring costs.
+                    in_place = snap.is_file().then(|| state::restore_in_place(delta, &hash, &snap)).and_then(Result::ok);
+                    in_place.is_some() || cache::snapshot_payload_reader(&snap, &hash).is_ok()
+                } else {
+                    state::base_payload(&snap, &hash).is_ok()
+                };
+                if !opens {
                     match boot_card(config, shared, stop, &hash, &base_snap, &snap)? {
                         Some(m) => booted = Some(m),
                         None => return Ok(()),
                     }
                 }
-                Some(restore_saved(delta, &hash, &snap, booted.as_ref()))
+                Some(match in_place {
+                    Some(m) => Ok(m),
+                    None if low_memory => state::restore_in_place(delta, &hash, &snap),
+                    None => restore_saved(delta, &hash, &snap, booted.as_ref()),
+                })
             }
         };
         let (mut m, from_cache, report) = match restored {
@@ -178,7 +192,9 @@ pub(crate) fn run(
         if report == RestoreReport::Restored {
             state::resume(&mut m, &config.options).map_err(anyhow::Error::msg)?;
             state::release_held_notes(&mut m);
-            peek = RestorePeek::start(config, &hash, &snap, &m);
+            if !low_memory {
+                peek = RestorePeek::start(config, &hash, &snap, &m);
+            }
         } else {
             prepare(&mut m, &config.options)?;
         }
@@ -1157,6 +1173,7 @@ fn play(
     let mut compiles = CompileWatch::new(Instant::now());
     // State requests waiting for a pre-buffer, and whether a capture paused the machine.
     let mut captures = state::Captures::default();
+    captures.direct = shared.low_memory.load(Ordering::Relaxed);
     // Watches the disks for card reads (see `disk_quiet`).
     let mut disk_gate = crate::disk::QuietGate::new(m);
 

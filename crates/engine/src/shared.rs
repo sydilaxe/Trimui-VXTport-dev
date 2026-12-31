@@ -154,6 +154,8 @@ pub(crate) struct Shared {
     /// ready (so its pages are resident), and handed back after every request. Kept here, not in
     /// a requester, because the plugin makes a new requester for each save.
     pub state_buffer: Mutex<Option<Vec<u8>>>,
+    /// `Options::low_memory`, set when the worker starts.
+    pub low_memory: std::sync::atomic::AtomicBool,
     /// The patch-memory copy of a preset read (`StateRequester::request_preset`), handed back after
     /// every read the same way as `state_buffer`.
     pub preset_buffer: Mutex<Option<Vec<u8>>>,
@@ -268,6 +270,7 @@ impl Shared {
             host_pull: AtomicUsize::new(DEFAULT_HOST_PULL),
             fill_floor: AtomicUsize::new(0),
             state_buffer: Mutex::new(None),
+            low_memory: std::sync::atomic::AtomicBool::new(false),
             preset_buffer: Mutex::new(None),
             preset_read_until: Mutex::new(None),
             delta_threads: DeltaThreads::default(),

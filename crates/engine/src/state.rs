@@ -258,6 +258,9 @@ pub(crate) struct Captures {
     /// The longest pause an unboosted capture gave way after, doubled: it raises the unboosted
     /// estimate (see `expected_pause_for`). Zero until one did; kept apart from `pauses`.
     unboosted: Duration,
+    /// Make the delta on the worker, with no payload in memory (`Options::low_memory`). The machine
+    /// stands still for seconds, so this is for a save after which nobody listens.
+    pub direct: bool,
 }
 
 impl Captures {
@@ -336,6 +339,8 @@ struct Captured {
     encode: Duration,
     /// With a card inserted: says when the card's file has every change made before the capture.
     card_flushed: Option<mpsc::Receiver<Result<(), String>>>,
+    /// The delta itself, made on the worker (`Captures::direct`); `payload` is then empty.
+    direct: Option<Result<Vec<u8>, String>>,
 }
 
 /// Where the time of one state request went. For the host's diagnostics; see
@@ -522,7 +527,13 @@ pub(crate) struct StateQueue<'a> {
 /// requests. The first encode into a new buffer ran 20 to 80 ms against 13 ms for the later ones
 /// (the buffer grew by doubling and every page of it and of the machine was touched for the first
 /// time); once the worker is making audio that stall is an underrun.
+///
+/// With `Options::low_memory` there is no such buffer (see [`Captures::direct`]).
 pub(crate) fn prepare(m: &Machine, shared: &Shared) {
+    if shared.low_memory.load(std::sync::atomic::Ordering::Relaxed) {
+        *spare_lock(&shared.preset_buffer) = Some(preset_spare_buffer());
+        return;
+    }
     let len = m.payload_len();
     // The state varies a little between saves; the slack keeps a larger one from reallocating.
     let mut buffer = Vec::with_capacity(len + len / 64 + (1 << 20));
@@ -751,6 +762,15 @@ fn capture(
     if let Some(kept) = spare_lock(queue.spare).as_mut().filter(|kept| kept.capacity() > payload.capacity()) {
         std::mem::swap(kept, &mut payload);
     }
+    if captures.direct {
+        let delta = cache::snapshot_payload_reader(&queue.snap, &queue.package)
+            .and_then(|base| m.state_delta_streamed(base, &queue.package))
+            .map_err(|e| format!("reading the cached boot snapshot: {e}"));
+        let (package, snap) = (Arc::clone(&queue.package), Arc::clone(&queue.snap));
+        let state = Captured { payload, package, snap, encode: started.elapsed(), card_flushed, direct: Some(delta) };
+        answer(queue, &request.reply, Reply::Captured(state));
+        return;
+    }
     let mut why = None;
     if !m.payload_into_until(&mut payload, PIECE, || {
         why = give_way(false, boost);
@@ -771,7 +791,7 @@ fn capture(
     captures.note_pause(started.elapsed());
     captures.last_len = payload.len();
     let state =
-        Captured { payload, package: Arc::clone(&queue.package), snap: Arc::clone(&queue.snap), encode: started.elapsed(), card_flushed };
+        Captured { payload, package: Arc::clone(&queue.package), snap: Arc::clone(&queue.snap), encode: started.elapsed(), card_flushed, direct: None };
     // The caller may have timed out and gone; that is not an error for the worker.
     answer(queue, &request.reply, Reply::Captured(state));
 }
@@ -1147,7 +1167,11 @@ impl StateRequester {
         self.shared.delta_threads.spawn(move || {
             let _utility = crate::qos::set_utility();
             let started = std::time::Instant::now();
-            let Captured { payload, package, snap, .. } = captured;
+            let Captured { payload, package, snap, direct, .. } = captured;
+            if let Some(delta) = direct {
+                let _gone = done.send(delta.map(|delta| (delta, started.elapsed(), None, Duration::ZERO)));
+                return;
+            }
             let outcome = base_with_crc(&snap, &package).map_err(|e| format!("reading the cached boot snapshot: {e}")).map(|(base, crc)| {
                 let delta = delta::encode_delta_with_base_crc(&base, crc, &payload, &package);
                 let delta_time = started.elapsed();
@@ -1190,6 +1214,16 @@ pub(crate) fn restore_on(delta_bytes: &[u8], package: &str, base: &[u8]) -> Resu
     from_base(delta_bytes, package, base)
 }
 
+/// As [`restore`], with one payload in memory at a time and none kept (`Options::low_memory`).
+///
+/// # Errors
+/// As [`restore`].
+pub(crate) fn restore_in_place(delta_bytes: &[u8], package: &str, snap: &Path) -> Result<Machine, String> {
+    check_delta(delta_bytes, package)?;
+    let base = cache::snapshot_payload(snap, package).map_err(|e| format!("reading the cached boot snapshot: {e}"))?;
+    Machine::from_delta_owned(base, delta_bytes, package).map_err(delta_reason)
+}
+
 /// Whether a delta is for `package` and the current snapshot version.
 fn check_delta(delta_bytes: &[u8], package: &str) -> Result<(), String> {
     let info = delta::inspect(delta_bytes).map_err(|e| format!("saved state: {e}"))?;
@@ -1208,10 +1242,14 @@ fn check_delta(delta_bytes: &[u8], package: &str) -> Result<(), String> {
 
 /// The machine a delta describes, on `base`.
 fn from_base(delta_bytes: &[u8], package: &str, base: &[u8]) -> Result<Machine, String> {
-    Machine::from_delta(base, delta_bytes, package).map_err(|e| match e {
+    Machine::from_delta(base, delta_bytes, package).map_err(delta_reason)
+}
+
+fn delta_reason(e: DeltaError) -> String {
+    match e {
         DeltaError::BaseMismatch => "the saved state was made against a different boot snapshot".to_string(),
         other => format!("saved state: {other}"),
-    })
+    }
 }
 
 /// Set a machine rebuilt from a saved state up for running: the settings the state does not keep

@@ -226,6 +226,14 @@ pub fn snapshot_payload(path: &Path, hash: &str) -> io::Result<Vec<u8>> {
     machine::delta::snapshot_payload_from(plain.as_slice())
 }
 
+/// [`snapshot_payload`] as a stream: only the compressed bytes are held in memory.
+///
+/// # Errors
+/// As [`snapshot_payload`].
+pub fn snapshot_payload_reader(path: &Path, hash: &str) -> io::Result<impl io::Read + use<>> {
+    machine::delta::snapshot_payload_reader(io::Cursor::new(open_snapshot(path, hash)?))
+}
+
 /// The plain snapshot file bytes of a sealed snapshot at `path`.
 fn open_snapshot(path: &Path, hash: &str) -> io::Result<Vec<u8>> {
     let key = snapshot_key(hash, snapshot_dir(path))?;

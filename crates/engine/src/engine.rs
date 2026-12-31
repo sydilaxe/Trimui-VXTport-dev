@@ -96,6 +96,10 @@ pub struct Options {
     pub voice_helpers: usize,
     /// Run the effects chip on a thread of its own. The sound comes 1.45 ms later (`machine::esp_thread`).
     pub dsp_thread: bool,
+    /// For a computer with little memory: hold no copy of the boot snapshot or of a state payload
+    /// between saves, and start no second machine to look where a restored state's OS is. Saves take
+    /// longer, and a state saved on a DISK screen comes back to that screen until EXIT is pressed.
+    pub low_memory: bool,
     /// Keep compiled blocks in a code file in the cache directory (see `cache::code_cache_path`), so a
     /// later start installs them without compiling. Used with `jit_async`; the file is opened once, when
     /// the engine starts, and never during play.
@@ -123,6 +127,7 @@ impl Default for Options {
             jit_block_timing: true,
             voice_helpers: 0,
             dsp_thread: false,
+            low_memory: false,
             jit_code_cache: true,
         }
     }

@@ -63,12 +63,13 @@ pub(crate) fn entry_points(
     hash: &str,
     stop: &AtomicBool,
     progress: &dyn Fn(f32),
+    low_memory: bool,
 ) -> Result<Option<Vec<(u32, Key)>>, String> {
     let path = cache_dir.join(format!("{hash}-v{}-jit-hot{hot_after}.keys", machine::SNAPSHOT_VERSION));
     if let Ok(keys) = read_keys(&path) {
         return Ok(Some(keys));
     }
-    let Some(keys) = record(base, hot_after, stop, progress)? else {
+    let Some(keys) = record(base, hot_after, stop, progress, low_memory)? else {
         return Ok(None);
     };
     // The cache is an optimisation: a failed write only means the session runs again next time.
@@ -102,9 +103,10 @@ fn record(
     hot_after: u32,
     stop: &AtomicBool,
     progress: &dyn Fn(f32),
+    low_memory: bool,
 ) -> Result<Option<Vec<(u32, Key)>>, String> {
     // The fork keeps the base's timing mode (`Machine::fork`), so its JIT runs as the live one does.
-    let mut fork = base.fork()?;
+    let mut fork = if low_memory { base.fork_compact()? } else { base.fork()? };
     fork.enable_jit()?;
     if let Some(jit) = fork.jit.as_deref_mut() {
         jit.set_hot_after(hot_after);
@@ -305,7 +307,7 @@ pub(crate) fn warm_up(
     let mut keys = if card == CardMode::VSynth {
         // The scripted session runs once, on a first start, and can take a minute on a slow machine.
         let progress = |percent: f32| shared.set_status(Status::Compiling { percent: percent.min(100.0) / 2.0 });
-        match entry_points(m, warm_hot, cache_dir, hash, stop, &progress) {
+        match entry_points(m, warm_hot, cache_dir, hash, stop, &progress, opts.low_memory) {
             Ok(Some(keys)) => keys,
             Ok(None) => return HashSet::new(),
             Err(_) => Vec::new(),
