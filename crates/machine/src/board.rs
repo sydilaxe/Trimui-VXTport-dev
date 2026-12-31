@@ -1129,6 +1129,22 @@ impl Board {
         self.xt_ram.get(i..i.checked_add(len)?)
     }
 
+    /// Copy `bytes` to RAM at physical address `addr`, as the CPU's stores would. Nothing happens if they do not
+    /// all fit in one bank.
+    pub(crate) fn put(&mut self, addr: u32, bytes: &[u8]) {
+        if bytes.is_empty() || self.ram_slice(addr, bytes.len()).is_none() {
+            return;
+        }
+        if let Some(i) = Self::sdram_index(addr) {
+            self.sdram[i..i + bytes.len()].copy_from_slice(bytes);
+        } else if let Some(i) = self.xt_ram_index(addr) {
+            self.xt_ram[i..i + bytes.len()].copy_from_slice(bytes);
+        }
+        for page in addr >> 12..=(addr + bytes.len() as u32 - 1) >> 12 {
+            self.ram_written(page << 12);
+        }
+    }
+
     /// The RAM banks with their physical addresses, for threads that map them too. `None` if they cannot.
     pub(crate) fn ram_sources(&self) -> Option<Vec<(u32, sh4_jit::guest_ram::RamSource)>> {
         let mut out = vec![(SDRAM_BASE, self.sdram.source()?)];

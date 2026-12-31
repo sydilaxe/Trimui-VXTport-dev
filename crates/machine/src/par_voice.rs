@@ -83,8 +83,10 @@ struct Work {
     cycles: u64,
     last_pc: u32,
     mix: Vec<u8>,
-    /// Words of the private pages that the voice changed.
-    changed: Vec<(u32, u32)>,
+    /// The scratch page as the voice left it, the mix buffer in it included. Only the step's last voice
+    /// fills it: what lies below the stack pointer is dead, and no voice reads what another left here.
+    scratch: Vec<u8>,
+    last: bool,
     /// Pages with code the helper compiled for the first time.
     code: Vec<u32>,
 }
@@ -210,6 +212,11 @@ impl ParVoices {
         }
         let mut all = Rendered { steps: 0, cycles: 0, last_pc: 0, code: Vec::new() };
         let mix = phys(cpu.r[5]);
+        let page = mix & !(PAGE as u32 - 1);
+        let mut sum = [0f32; MIX_BYTES / 4];
+        for (s, b) in sum.iter_mut().zip(board.ram_slice(mix, MIX_BYTES)?.as_chunks::<4>().0) {
+            *s = f32::from_le_bytes(*b);
+        }
         for job in jobs {
             let ok = wait(job) == DONE;
             job.state.store(FREE, Ordering::Release);
@@ -218,13 +225,11 @@ impl ParVoices {
                 self.stats.failed += 1;
                 work.render_on(board);
             }
-            for (k, add) in work.mix.as_chunks::<4>().0.iter().enumerate() {
-                let at = mix + 4 * k as u32;
-                let sum = f32::from_bits(word(board, at).unwrap_or(0)) + f32::from_le_bytes(*add);
-                Bus::write32(board, at, sum.to_bits());
+            for (s, b) in sum.iter_mut().zip(work.mix.as_chunks::<4>().0) {
+                *s += f32::from_le_bytes(*b);
             }
-            for &(at, value) in &work.changed {
-                Bus::write32(board, at, value);
+            if work.last && ok {
+                board.put(page, &work.scratch);
             }
             if let Some(mut done) = work.cpu.take() {
                 done.retired += cpu.retired;
@@ -235,6 +240,7 @@ impl ParVoices {
             all.last_pc = work.last_pc;
             all.code.append(&mut work.code);
         }
+        board.put(mix, sum.map(f32::to_le_bytes).as_flattened());
         self.code_pages.extend(all.code.iter().copied());
         Some(all)
     }
@@ -277,7 +283,7 @@ impl ParVoices {
         }
         let ram = board.ram_sources()?;
         *lock(&self.shared.inputs) = Arc::new(Inputs { ram, pages, bytes, mix, code: self.code });
-        for (job, &voice) in self.shared.jobs.iter().zip(&voices[..n]) {
+        for (i, (job, &voice)) in self.shared.jobs.iter().zip(&voices[..n]).enumerate() {
             let mut work = lock(&job.work);
             let table = word(board, voice.wrapping_add(0x18))?.wrapping_add(0x18);
             let mut c = cpu.clone();
@@ -286,6 +292,7 @@ impl ParVoices {
             work.start = Some(c.clone());
             work.cpu = Some(c);
             work.voice = phys(voice);
+            work.last = i + 1 == n;
         }
         for job in &self.shared.jobs[..n] {
             job.state.store(READY, Ordering::Release);
@@ -298,18 +305,21 @@ impl ParVoices {
 }
 
 impl Work {
-    /// Render the voice on the machine's bus, one instruction after the other. Its mix goes where the OS wants it.
+    /// Render the voice on the machine's bus, one instruction after the other.
     fn render_on(&mut self, board: &mut Board) {
         self.mix.clear();
-        self.changed.clear();
         self.code.clear();
         (self.steps, self.cycles) = (0, 0);
         let Some(mut cpu) = self.start.take() else { return };
+        // The buffer is written in the end, from the sum of all.
+        let mix = phys(cpu.r[5]);
+        board.put(mix, &[0; MIX_BYTES]);
         while cpu.pc != pc::VOICE_DONE && self.cycles < MAX_CYCLES {
             self.last_pc = cpu.pc;
             self.cycles += u64::from(cpu.step(board));
             self.steps += 1;
         }
+        self.mix.extend_from_slice(board.ram_slice(mix, MIX_BYTES).unwrap_or(&[]));
         self.cpu = Some(cpu);
     }
 }
@@ -426,16 +436,9 @@ impl Helper {
         (work.steps, work.cycles, work.last_pc) = (steps, cycles, last_pc);
         work.mix.resize(MIX_BYTES, 0);
         self.bus.copy_out(inputs.mix, &mut work.mix);
-        work.changed.clear();
-        let mut page = [0; PAGE];
-        for (base, old) in inputs.pages.iter().zip(inputs.bytes.as_chunks::<PAGE>().0) {
-            self.bus.copy_out(*base, &mut page);
-            for (k, (new, old)) in page.as_chunks::<4>().0.iter().zip(old.as_chunks::<4>().0).enumerate() {
-                let at = base + 4 * k as u32;
-                if new != old && !(inputs.mix..inputs.mix + MIX_BYTES as u32).contains(&at) {
-                    work.changed.push((at, u32::from_le_bytes(*new)));
-                }
-            }
+        if work.last {
+            work.scratch.resize(PAGE, 0);
+            self.bus.copy_out(inputs.pages[0], &mut work.scratch);
         }
         work.code = std::mem::take(&mut self.bus.new_code);
         true
