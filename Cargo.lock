@@ -1172,6 +1172,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "vxt-brick"
+version = "0.1.0"
+dependencies = [
+ "vxt-engine",
+]
+
+[[package]]
 name = "vxt-engine"
 version = "0.1.0"
 dependencies = [

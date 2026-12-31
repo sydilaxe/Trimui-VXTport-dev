@@ -20,3 +20,8 @@ perf.log
 
 build/
 *.muxapp
+*.vxs
+*.code
+*.keys
+*.aif
+*.aiff

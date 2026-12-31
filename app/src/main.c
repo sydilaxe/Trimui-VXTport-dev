@@ -1,0 +1,1152 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+/* VXT Brick: the V-Synth XT emulator (vxt.h) as a standalone app for the TrimUI Brick Pro on MustardOS.
+ *
+ * The synth's own screen fills the display, with a line of status below. The buttons are the front panel; held R2
+ * (or F1) makes them eight keys to play. Sound and MIDI go through brickio: a USB interface first, both ways, and
+ * every MIDI note on its own frame. MENU opens the app's menu, held it opens brickio's audio pop-up.
+ *
+ * Threads: this one (screen, buttons), brickio's audio thread (process), and the engine's own. */
+#define _GNU_SOURCE
+#include <SDL2/SDL.h>
+#include <dirent.h>
+#include <limits.h>
+#include <math.h>
+#include <stdarg.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <sys/resource.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include "../vxt.h"
+#include "brick_input.h"
+#include "gfx.h"
+#include "midi.h"
+#include "namepop.h"
+#include "padnav.h"
+#include "perflog.h"
+#include "uapanel.h"
+#include "usbaudio.h"
+
+#define W 1024
+#define H 768
+#define RATE 44100
+#define STRIP_Y 450 /* the status line in the 640 x 480 picture: rows 450 to 479, the bottom 48 of the screen */
+#define PATHN 1024
+
+enum { C_BG = 0x0c0e12, C_BOX = 0x181c24, C_FRAME = 0x3a4252, C_FG = 0xd8dce4, C_DIM = 0x808898, C_SEL = 0x2a3a58,
+       C_ACC = 0x46b4ff, C_WARN = 0xff8040 };
+
+static int env_int(const char *n, int def)
+{
+    const char *v = getenv(n);
+    return v && *v ? atoi(v) : def;
+}
+
+/* ================================================================ settings */
+static struct {
+    int system, fill, pen;
+    char samples[PATHN], cards[PATHN], card[PATHN];
+} set = {.system = VXT_VSYNTH, .fill = 1024, .pen = 1, .samples = "samples", .cards = "cards"};
+
+static void settings_load(void)
+{
+    FILE *f = fopen("settings.txt", "r");
+    char line[PATHN + 32];
+    while (f && fgets(line, sizeof line, f)) {
+        line[strcspn(line, "\r\n")] = 0;
+        char *v = strchr(line, '=');
+        if (!v)
+            continue;
+        *v++ = 0;
+        if (!strcmp(line, "system")) set.system = atoi(v);
+        if (!strcmp(line, "fill")) set.fill = atoi(v);
+        if (!strcmp(line, "pen")) set.pen = atoi(v);
+        if (!strcmp(line, "samples") && *v) snprintf(set.samples, sizeof set.samples, "%s", v);
+        if (!strcmp(line, "cards") && *v) snprintf(set.cards, sizeof set.cards, "%s", v);
+        if (!strcmp(line, "card")) snprintf(set.card, sizeof set.card, "%s", v);
+    }
+    if (f)
+        fclose(f);
+    if (set.system < VXT_VSYNTH || set.system > VXT_VC2)
+        set.system = VXT_VSYNTH;
+    if (set.fill < 128 || set.fill > 4096)
+        set.fill = 1024;
+}
+
+static void settings_save(void)
+{
+    FILE *f = fopen("settings.part", "w");
+    if (!f)
+        return;
+    fprintf(f, "system=%d\nfill=%d\npen=%d\nsamples=%s\ncards=%s\ncard=%s\n", set.system, set.fill, set.pen, set.samples,
+            set.cards, set.card);
+    int bad = ferror(f);
+    if (fclose(f) == 0 && !bad)
+        rename("settings.part", "settings.txt");
+}
+
+/* ================================================================ sound */
+/* The engine can be replaced (another system): the audio thread takes it for one call at a time. */
+static _Atomic(Vxt *) playing;
+static atomic_int in_audio;
+static Vxt *vxt; /* the main thread's */
+
+/* MIDI from the buttons and sticks to the audio thread: one writer, one reader */
+#define UIQ 256
+static uint8_t uiq[UIQ][3];
+static atomic_uint uiq_w, uiq_r;
+
+static void ui_midi(int status, int a, int b)
+{
+    unsigned w = atomic_load_explicit(&uiq_w, memory_order_relaxed);
+    if (w - atomic_load_explicit(&uiq_r, memory_order_acquire) >= UIQ)
+        return;
+    uint8_t *m = uiq[w % UIQ];
+    m[0] = (uint8_t)status, m[1] = (uint8_t)(a & 127), m[2] = (uint8_t)(b & 127);
+    atomic_store_explicit(&uiq_w, w + 1, memory_order_release);
+}
+
+static void midi_in(Vxt *v, const MidiEv *e, int frame)
+{
+    uint8_t m[3] = {0, e->num, e->val};
+    int n = 3;
+    switch (e->type) {
+    case MIDI_NOTE: m[0] = (uint8_t)((e->val ? 0x90 : 0x80) | e->ch); break;
+    case MIDI_CC: m[0] = (uint8_t)(0xB0 | e->ch); break;
+    case MIDI_BEND: m[0] = (uint8_t)(0xE0 | e->ch); break;
+    case MIDI_PROGRAM: m[0] = (uint8_t)(0xC0 | e->ch), n = 2; break;
+    case MIDI_TOUCH: m[0] = (uint8_t)(0xD0 | e->ch), m[1] = e->val, n = 2; break;
+    case MIDI_CLOCK: m[0] = 0xF8, n = 1; break;
+    case MIDI_START: m[0] = 0xFA, n = 1; break;
+    case MIDI_CONTINUE: m[0] = 0xFB, n = 1; break;
+    case MIDI_STOP: m[0] = 0xFC, n = 1; break;
+    default: return;
+    }
+    vxt_midi(v, m, n, frame);
+}
+
+static atomic_int test_voice; /* for tests: a buzz of 110 Hz as the input, as a voice would be */
+
+/* the audio thread */
+static void process(const float *in, float *out, int frames, int have_input, void *ud)
+{
+    (void)ud;
+    uint64_t start = perf_audio_begin(frames), t0;
+    double npf;
+    MidiEv ev[64];
+    int at[64];
+    ua_block_time(&t0, &npf);
+    int n = midi_poll_block(ev, at, 64, t0, npf, frames);
+    static float buzz[2 * 4096];
+    if (atomic_load(&test_voice) && frames <= 4096) {
+        static unsigned phase;
+        for (int i = 0; i < frames; i++, phase = (phase + 1) % 401)
+            buzz[2 * i] = buzz[2 * i + 1] = 0.5f - (float)phase / 401.f;
+        in = buzz, have_input = 1;
+    }
+    atomic_store(&in_audio, 1);
+    Vxt *v = atomic_load(&playing);
+    if (v) {
+        unsigned r = atomic_load_explicit(&uiq_r, memory_order_relaxed);
+        for (; r != atomic_load_explicit(&uiq_w, memory_order_acquire); r++)
+            vxt_midi(v, uiq[r % UIQ], 3, 0);
+        atomic_store_explicit(&uiq_r, r, memory_order_release);
+        for (int i = 0; i < n; i++)
+            midi_in(v, &ev[i], at[i]);
+        vxt_audio(v, have_input ? in : NULL, out, frames);
+    } else
+        memset(out, 0, sizeof(float) * 2 * (size_t)frames);
+    atomic_store(&in_audio, 0);
+    perf_audio_end(start);
+}
+
+static void audio_opened(int frames, const char *device) { perf_audio_open(RATE, frames, device); }
+
+/* ================================================================ messages */
+static char toast[200];
+static Uint32 toast_until;
+static int toast_bad;
+
+static void say(int bad, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(toast, sizeof toast, fmt, ap);
+    va_end(ap);
+    toast_bad = bad;
+    toast_until = SDL_GetTicks() + (bad ? 6000 : 3000);
+    perf_log(bad ? "PROBLEM" : "APP", "%s", toast);
+}
+
+/* ================================================================ the engine */
+static char package[PATHN];
+static int state, percent; /* vxt_status */
+static char trouble[300];
+static int was_ready;
+
+static int has_ext(const char *name, const char *const *exts)
+{
+    const char *dot = strrchr(name, '.');
+    for (; dot && *exts; exts++)
+        if (!strcasecmp(dot, *exts))
+            return 1;
+    return 0;
+}
+
+/* Roland's update: VX_OS, or the first .zip in os/. 0: none (sit: there is a Mac archive) */
+static int find_package(int *sit)
+{
+    static const char *const zip[] = {".zip", NULL}, *const mac[] = {".sit", NULL};
+    const char *e = getenv("VX_OS");
+    *sit = 0;
+    if (e && *e && access(e, R_OK) == 0) {
+        snprintf(package, sizeof package, "%s", e);
+        return 1;
+    }
+    mkdir("os", 0755);
+    DIR *d = opendir("os");
+    int found = 0;
+    for (struct dirent *f; d && !found && (f = readdir(d));) {
+        if (f->d_name[0] == '.')
+            continue;
+        if (has_ext(f->d_name, mac))
+            *sit = 1;
+        if (has_ext(f->d_name, zip))
+            snprintf(package, sizeof package, "os/%s", f->d_name), found = 1;
+    }
+    if (d)
+        closedir(d);
+    return found;
+}
+
+static const char *const system_names[] = {"V-Synth", "VC-1 (D-50)", "VC-2 (Vocal Designer)"};
+
+static void state_path(char *out, int n) { snprintf(out, (size_t)n, "cache/state-%d.vxs", set.system); }
+
+static void engine_start(void)
+{
+    char st[64];
+    state_path(st, sizeof st);
+    mkdir("cache", 0755);
+    VxtConfig c = {.package = package, .cache_dir = "cache", .state = access(st, R_OK) == 0 ? st : NULL,
+                   .card = access(set.card, R_OK) == 0 ? set.card : NULL, .system = set.system,
+                   .voice_helpers = env_int("VX_HELPERS", 2), .fill = set.fill};
+    was_ready = 0;
+    state = VXT_STARTING;
+    vxt = vxt_start(&c);
+    if (!vxt)
+        state = VXT_FAILED, snprintf(trouble, sizeof trouble, "the engine could not start");
+    atomic_store(&playing, vxt);
+}
+
+static void engine_stop(int keep)
+{
+    if (!vxt)
+        return;
+    if (keep && state == VXT_READY) {
+        char st[64], why[200] = "";
+        state_path(st, sizeof st);
+        int bad = 1; /* a card or sample operation may still run: a few seconds for it to end */
+        for (int i = 0; i < 20 && (bad = vxt_save_state(vxt, st, why, sizeof why)) != 0; i++)
+            SDL_Delay(250);
+        if (bad)
+            say(1, "the synth's memory was not kept: %s", why);
+    }
+    atomic_store(&playing, NULL);
+    while (atomic_load(&in_audio))
+        SDL_Delay(1);
+    vxt_stop(vxt);
+    vxt = NULL;
+}
+
+/* the engine's threads before the screen's and the system's (brickio's audio threads are real-time) */
+static void raise_threads(void)
+{
+    DIR *d = opendir("/proc/self/task");
+    for (struct dirent *f; d && (f = readdir(d));) {
+        char p[300], name[32] = "";
+        snprintf(p, sizeof p, "/proc/self/task/%s/comm", f->d_name);
+        FILE *c = fopen(p, "r");
+        if (c && fgets(name, sizeof name, c) && !strncmp(name, "vxt-", 4))
+            setpriority(PRIO_PROCESS, (id_t)atoi(f->d_name), -15);
+        if (c)
+            fclose(c);
+    }
+    if (d)
+        closedir(d);
+}
+
+static void engine_tick(void)
+{
+    if (!vxt)
+        return;
+    state = vxt_status(vxt, &percent, trouble, sizeof trouble);
+    if (state == VXT_READY && !was_ready) {
+        was_ready = 1;
+        raise_threads();
+        if (trouble[0])
+            say(1, "%s", trouble);
+    }
+    char line[200];
+    int ok;
+    while (vxt_result(vxt, line, sizeof line, &ok)) {
+        say(!ok, "%s", line);
+        vxt_card_path(vxt, set.card, sizeof set.card);
+        settings_save();
+    }
+}
+
+/* ================================================================ the screen */
+static SDL_Window *win;
+static SDL_Renderer *ren;
+static SDL_Texture *tex_ui, *tex_lcd;
+static uint32_t ui[SCREEN_W * SCREEN_H], lcd[VXT_LCD_W * VXT_LCD_H];
+static int screen_reset;
+static Uint32 last_rebuild;
+
+static void make_screen(int renderer)
+{
+    if (tex_ui)
+        SDL_DestroyTexture(tex_ui);
+    if (tex_lcd)
+        SDL_DestroyTexture(tex_lcd);
+    tex_ui = tex_lcd = NULL;
+    if (renderer) {
+        if (ren)
+            SDL_DestroyRenderer(ren);
+        ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
+        if (!ren)
+            ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_SOFTWARE);
+    }
+    if (ren) {
+        SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
+        tex_ui = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, SCREEN_W, SCREEN_H);
+        SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0"); /* three screen pixels to one of the LCD's: sharp */
+        tex_lcd = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, VXT_LCD_W, VXT_LCD_H);
+    }
+    if (tex_ui)
+        SDL_SetTextureBlendMode(tex_ui, SDL_BLENDMODE_NONE);
+    if (tex_lcd)
+        SDL_SetTextureBlendMode(tex_lcd, SDL_BLENDMODE_NONE);
+    last_rebuild = SDL_GetTicks();
+}
+
+/* MustardOS on the Brick Pro: run wake_screen.sh once the window shows (double fork: never waited for) */
+static void screen_wake(void)
+{
+    const char *cmd = getenv("VX_SCREEN_WAKE");
+    if (!cmd || !*cmd)
+        return;
+    pid_t p = fork();
+    if (p == 0) {
+        if (fork() == 0) {
+            execl("/bin/sh", "sh", cmd, (char *)NULL);
+            _exit(127);
+        }
+        _exit(0);
+    }
+    if (p > 0)
+        waitpid(p, NULL, 0);
+}
+
+/* full: the 640 x 480 picture on the whole screen; else the LCD with the picture's status line below it */
+static void present(int full)
+{
+    static int frames, fails;
+    for (int i = 0; i < SCREEN_W * SCREEN_H; i++) /* opaque: MustardOS shows the alpha channel */
+        ui[i] |= 0xFF000000u;
+    for (int i = 0; i < VXT_LCD_W * VXT_LCD_H; i++)
+        lcd[i] |= 0xFF000000u;
+    if (screen_reset)
+        make_screen(screen_reset == 2), screen_reset = 0;
+    int bad = !ren || !tex_ui || !tex_lcd;
+    if (!bad) {
+        SDL_SetRenderDrawColor(ren, C_BG >> 16, (C_BG >> 8) & 255, C_BG & 255, 255);
+        SDL_RenderClear(ren);
+        bad |= SDL_UpdateTexture(tex_ui, NULL, ui, SCREEN_W * 4) < 0;
+        if (full)
+            bad |= SDL_RenderCopy(ren, tex_ui, NULL, NULL) < 0;
+        else {
+            SDL_Rect screen = {(W - 960) / 2, 0, 960, 720};
+            SDL_Rect from = {0, STRIP_Y, SCREEN_W, SCREEN_H - STRIP_Y}, to = {0, 720, W, H - 720};
+            bad |= SDL_UpdateTexture(tex_lcd, NULL, lcd, VXT_LCD_W * 4) < 0;
+            bad |= SDL_RenderCopy(ren, tex_lcd, NULL, &screen) < 0;
+            bad |= SDL_RenderCopy(ren, tex_ui, &from, &to) < 0;
+        }
+        SDL_RenderPresent(ren);
+    }
+    if (bad && SDL_GetTicks() - last_rebuild > 1000)
+        make_screen(++fails > 2 || !ren);
+    if (++frames == 10)
+        screen_wake();
+    if (frames == 10 + 75 && getenv("VX_SCREEN_WAKE")) /* after the wake's second pass */
+        make_screen(1);
+}
+
+static void d_fill(int x, int y, int w, int h, unsigned c, void *ud) { (void)ud, gfx_fill(x, y, w, h, c); }
+static void d_text(int x, int y, const char *s, unsigned c, void *ud) { (void)ud, gfx_text(x, y, s, c, FONT_SMALL); }
+
+static UapDraw pop_draw(void)
+{
+    UapDraw d = {.fill = d_fill, .text = d_text, .cw = gfx_text_w("M", FONT_SMALL), .lh = gfx_font_h(FONT_SMALL) + 6,
+                 .shade = 0, .box = C_BOX, .frame = C_FRAME, .title = C_ACC, .fg = C_FG, .dim = C_DIM, .sel = C_SEL,
+                 .accent = C_ACC, .warn = C_WARN};
+    return d;
+}
+
+/* text cut to fit w pixels, its end kept (paths) or its start */
+static void text_fit(int x, int y, int w, const char *s, unsigned c, int keep_end)
+{
+    char b[256];
+    int len = (int)strlen(s), cw = gfx_text_w("M", FONT_SMALL), room = cw > 0 ? w / cw : 0;
+    if (room > (int)sizeof b - 1)
+        room = sizeof b - 1;
+    if (len <= room)
+        snprintf(b, sizeof b, "%s", s);
+    else if (keep_end && room > 2)
+        snprintf(b, sizeof b, "..%s", s + len - room + 2);
+    else
+        snprintf(b, sizeof b, "%.*s", room, s);
+    gfx_text(x, y, b, c, FONT_SMALL);
+}
+
+/* the LCD twice its size and darker, behind a menu */
+static void backdrop(void)
+{
+    for (int y = 0; y < SCREEN_H; y++)
+        for (int x = 0; x < SCREEN_W; x++)
+            ui[y * SCREEN_W + x] = (lcd[(y / 2) * VXT_LCD_W + x / 2] >> 2) & 0x3f3f3f;
+}
+
+/* ================================================================ lists: the menu and the file browser */
+enum { PAGE_SYNTH, PAGE_MENU, PAGE_FILES };
+static int page = PAGE_SYNTH, quit, naming_card;
+
+enum { M_SAMPLES, M_SAVE, M_CARD, M_NEWCARD, M_EJECT, M_SYSTEM, M_FILL, M_STICK, M_AUDIO, M_FRESH, M_QUIT, M_COUNT };
+static int menu_sel;
+static Uint32 fresh_asked;
+
+static void menu_row(int i, char *l, char *v, int n)
+{
+    static const char *const names[M_COUNT] = {"Import samples ...", "Save project", "Insert a CompactFlash image ...",
+        "New CompactFlash image ...", "Eject the card", "System", "Latency", "Right stick", "Audio settings ...",
+        "Forget the synth's memory", "Quit"};
+    snprintf(l, (size_t)n, "%s", names[i]);
+    v[0] = 0;
+    if (i == M_SYSTEM)
+        snprintf(v, (size_t)n, "< %s >", system_names[set.system]);
+    if (i == M_FILL)
+        snprintf(v, (size_t)n, "< %d ms >", (set.fill * 1000 + RATE / 2) / RATE);
+    if (i == M_STICK)
+        snprintf(v, (size_t)n, "< %s >", set.pen ? "pen on the screen" : "Time Trip pad");
+    if (i == M_EJECT) {
+        const char *s = strrchr(set.card, '/');
+        snprintf(v, (size_t)n, "%.60s", set.card[0] ? (s ? s + 1 : set.card) : "no card");
+    }
+    if (i == M_FRESH && SDL_GetTicks() < fresh_asked)
+        snprintf(v, (size_t)n, "A again: yes");
+}
+
+#define FILES_MAX 1000
+typedef struct {
+    char name[256];
+    int dir, marked;
+} FileRow;
+static FileRow files[FILES_MAX];
+static int nfiles, file_sel, files_cards; /* files_cards: picking a card image, else samples */
+static char files_dir[PATHN];
+
+static int by_name(const void *a, const void *b)
+{
+    const FileRow *x = a, *y = b;
+    return x->dir != y->dir ? y->dir - x->dir : strcasecmp(x->name, y->name);
+}
+
+static void files_list(const char *dir)
+{
+    static const char *const audio[] = {".wav", ".aif", ".aiff", NULL}, *const cards[] = {".img", ".bin", ".cf", ".dd", NULL};
+    char real[PATH_MAX];
+    if (!realpath(dir, real) || strlen(real) >= sizeof files_dir)
+        return;
+    DIR *d = opendir(real);
+    if (!d) {
+        say(1, "cannot open %s", real);
+        return;
+    }
+    snprintf(files_dir, sizeof files_dir, "%s", real);
+    nfiles = file_sel = 0;
+    if (strcmp(real, "/"))
+        files[nfiles++] = (FileRow){"..", 2, 0};
+    for (struct dirent *f; nfiles < FILES_MAX && (f = readdir(d));) {
+        char p[PATHN + 256];
+        struct stat st;
+        if (f->d_name[0] == '.')
+            continue;
+        snprintf(p, sizeof p, "%s/%s", real, f->d_name);
+        if (stat(p, &st) != 0 || (!S_ISDIR(st.st_mode) && !has_ext(f->d_name, files_cards ? cards : audio)))
+            continue;
+        FileRow *r = &files[nfiles++];
+        snprintf(r->name, sizeof r->name, "%s", f->d_name);
+        r->dir = S_ISDIR(st.st_mode) ? 1 : 0;
+        r->marked = 0;
+    }
+    closedir(d);
+    qsort(files, (size_t)nfiles, sizeof *files, by_name);
+}
+
+static void files_open(int cards)
+{
+    const char *want = cards ? set.cards : set.samples, *own = cards ? "cards" : "samples";
+    files_cards = cards;
+    mkdir(own, 0755);
+    files_list(access(want, R_OK) == 0 ? want : own);
+    page = PAGE_FILES;
+}
+
+/* the marked files, or with none marked: only the chosen one, or all */
+static void import(int all)
+{
+    static char paths[FILES_MAX][PATHN + 256];
+    const char *list[FILES_MAX];
+    int n = 0, marked = 0;
+    for (int i = 0; i < nfiles; i++)
+        marked += files[i].marked;
+    for (int i = 0; i < nfiles; i++)
+        if (!files[i].dir && (marked ? files[i].marked : all || i == file_sel)) {
+            snprintf(paths[n], sizeof paths[n], "%s/%s", files_dir, files[i].name);
+            list[n] = paths[n];
+            n++;
+        }
+    if (!n)
+        return;
+    if (vxt_import(vxt, list, n)) {
+        say(0, "importing %d sample%s ...", n, n > 1 ? "s" : "");
+        snprintf(set.samples, sizeof set.samples, "%s", files_dir);
+        settings_save();
+        page = PAGE_SYNTH;
+    } else
+        say(1, "could not read the samples");
+}
+
+static void files_button(int b)
+{
+    FileRow *r = nfiles ? &files[file_sel] : NULL;
+    if ((b == BI_UP || b == BI_DOWN) && nfiles)
+        file_sel = (file_sel + (b == BI_UP ? nfiles - 1 : 1)) % nfiles;
+    if (b == BI_L1 || b == BI_R1)
+        file_sel = SDL_max(0, SDL_min(nfiles - 1, file_sel + (b == BI_L1 ? -12 : 12)));
+    if (b == BI_LEFT || (b == BI_A && r && r->dir)) {
+        char p[PATHN + 256];
+        snprintf(p, sizeof p, "%s/%s", files_dir, b == BI_LEFT ? ".." : r->name);
+        files_list(p);
+    } else if (b == BI_A && r && files_cards) {
+        char p[PATHN + 256];
+        snprintf(p, sizeof p, "%s/%s", files_dir, r->name);
+        if (vxt_card_insert(vxt, p))
+            say(0, "inserting %s ...", r->name);
+        snprintf(set.cards, sizeof set.cards, "%s", files_dir);
+        settings_save();
+        page = PAGE_SYNTH;
+    } else if (b == BI_A && r)
+        import(0);
+    if (b == BI_X && r && !r->dir && !files_cards)
+        r->marked = !r->marked, file_sel = SDL_min(nfiles - 1, file_sel + 1);
+    if (b == BI_START && !files_cards)
+        import(1);
+    if (b == BI_B)
+        page = PAGE_MENU;
+}
+
+static void menu_change(int i, int d)
+{
+    static const int fills[] = {128, 256, 384, 512, 768, 1024, 1536, 2048, 3072, 4096};
+    if (i == M_SYSTEM) {
+        engine_stop(1);
+        set.system = (set.system + d + 3) % 3;
+        engine_start();
+    }
+    if (i == M_FILL) {
+        int k = 0;
+        while (k < 9 && fills[k] < set.fill)
+            k++;
+        set.fill = fills[SDL_max(0, SDL_min(9, k + d))];
+        if (vxt)
+            vxt_set_fill(vxt, set.fill);
+    }
+    if (i == M_STICK)
+        set.pen = !set.pen;
+    settings_save();
+}
+
+static void menu_button(int b)
+{
+    int ready = vxt && state == VXT_READY, i = menu_sel;
+    if (b == BI_UP || b == BI_DOWN)
+        menu_sel = (menu_sel + (b == BI_UP ? M_COUNT - 1 : 1)) % M_COUNT;
+    if (b == BI_LEFT || b == BI_RIGHT)
+        menu_change(i, b == BI_LEFT ? -1 : 1);
+    if (b == BI_B)
+        page = PAGE_SYNTH;
+    if (b != BI_A)
+        return;
+    if (!ready && (i <= M_EJECT || i == M_FRESH)) {
+        say(1, "the synth is not running yet");
+        return;
+    }
+    switch (i) {
+    case M_SAMPLES: files_open(0); break;
+    case M_SAVE: vxt_save_project(vxt), say(0, "saving the project ..."), page = PAGE_SYNTH; break;
+    case M_CARD: files_open(1); break;
+    case M_NEWCARD: {
+        NpOpen o = {.title = "NEW CARD, 128 MB", .name = "CARD1"};
+        naming_card = 1;
+        np_open(&o);
+        break;
+    }
+    case M_EJECT:
+        if (set.card[0])
+            vxt_card_eject(vxt);
+        break;
+    case M_AUDIO: page = PAGE_SYNTH, uap_open(1); break;
+    case M_FRESH:
+        if (SDL_GetTicks() < fresh_asked) {
+            char st[64];
+            state_path(st, sizeof st);
+            engine_stop(0);
+            unlink(st);
+            engine_start();
+            page = PAGE_SYNTH;
+        }
+        fresh_asked = SDL_GetTicks() + 4000;
+        break;
+    case M_QUIT: quit = 1; break;
+    default: menu_change(i, 1);
+    }
+}
+
+static void card_named(void)
+{
+    char name[NP_NAME_MAX + 1], none[NP_NAME_MAX + 1], p[PATHN];
+    int folder;
+    np_result(name, sizeof name, &folder, none, sizeof none);
+    mkdir("cards", 0755);
+    snprintf(p, sizeof p, "cards/%s.img", name);
+    if (vxt && vxt_card_create(vxt, p, 128))
+        say(0, "making %s.img ...", name);
+    page = PAGE_SYNTH;
+}
+
+static void draw_box(const char *title, const char *hint)
+{
+    backdrop();
+    gfx_fill(30, 20, 580, 440, C_BOX);
+    gfx_rect(30, 20, 580, 440, 1, C_FRAME);
+    text_fit(46, 32, 548, title, C_ACC, 1);
+    text_fit(46, 434, 548, hint, C_DIM, 0);
+}
+
+static void draw_menu(void)
+{
+    draw_box("VXT BRICK", "A choose  left/right change  B back  hold MENU: audio");
+    for (int i = 0; i < M_COUNT; i++) {
+        char l[200], v[200];
+        int y = 68 + i * 32;
+        menu_row(i, l, v, sizeof l);
+        if (i == menu_sel)
+            gfx_fill(38, y - 5, 564, 30, C_SEL);
+        gfx_text(50, y, l, C_FG, FONT_SMALL);
+        text_fit(590 - SDL_min(270, gfx_text_w(v, FONT_SMALL)), y, 270, v, C_ACC, 0);
+    }
+}
+
+static void draw_files(void)
+{
+    enum { ROWS = 12 };
+    draw_box(files_dir, files_cards ? "A insert or open  left: folder up  B back"
+                                    : "A import  X mark  START: all, or the marked  B back");
+    int top = SDL_max(0, SDL_min(file_sel - ROWS / 2, nfiles - ROWS));
+    for (int i = top; i < nfiles && i < top + ROWS; i++) {
+        int y = 66 + (i - top) * 30;
+        if (i == file_sel)
+            gfx_fill(38, y - 5, 564, 28, C_SEL);
+        if (files[i].marked)
+            gfx_text(44, y, "*", C_ACC, FONT_SMALL);
+        text_fit(60, y, 500, files[i].name, files[i].dir ? C_ACC : C_FG, 0);
+        if (files[i].dir == 1)
+            gfx_text(576, y, ">", C_DIM, FONT_SMALL);
+    }
+    if (nfiles <= 1)
+        gfx_text(60, 110, files_cards ? "no card images here (.img, .bin, .cf, .dd)" : "no samples here (.wav, .aif)", C_DIM,
+                 FONT_SMALL);
+}
+
+/* ================================================================ the panel and the keys */
+static int held[BI_COUNT], sent_note[BI_COUNT], octave, keys_locked;
+static float sx[2], sy[2];
+static float pen_x = 160, pen_y = 120;
+static int pen_down;
+static PadNav nav;
+
+static int keys_on(void) { return keys_locked != held[BI_R2]; }
+
+/* the eight keys: one octave of C major from the D-pad's bottom to the face buttons' right */
+static int key_of(int b)
+{
+    static const struct { int b, n; } k[] = {{BI_DOWN, 0}, {BI_LEFT, 2}, {BI_UP, 4}, {BI_RIGHT, 5},
+                                             {BI_B, 7}, {BI_Y, 9}, {BI_X, 11}, {BI_A, 12}};
+    for (int i = 0; i < 8; i++)
+        if (k[i].b == b)
+            return SDL_max(0, SDL_min(127, 60 + 12 * octave + k[i].n));
+    return -1;
+}
+
+static int switch_of(int b)
+{
+    switch (b) {
+    case BI_UP: return VXT_SW_UP;
+    case BI_DOWN: return VXT_SW_DOWN;
+    case BI_LEFT: return VXT_SW_LEFT;
+    case BI_RIGHT: return VXT_SW_RIGHT;
+    case BI_A: return VXT_SW_ENTER;
+    case BI_Y: return VXT_SW_EXIT;
+    case BI_L1: return VXT_SW_BANK_DOWN;
+    case BI_R1: return VXT_SW_BANK_UP;
+    case BI_L2: return VXT_SW_SHIFT;
+    case BI_SELECT: return VXT_SW_MODE;
+    case BI_START: return VXT_SW_MENU;
+    case BI_L3: return VXT_SW_PREVIEW;
+    default: return -1;
+    }
+}
+
+static int pressed_switch[BI_COUNT]; /* the switch a button holds down, plus 1 */
+
+static void pen(int down)
+{
+    if (vxt && (down || pen_down))
+        vxt_touch(vxt, (int)pen_x, (int)pen_y, down);
+    pen_down = down;
+}
+
+/* everything a button holds down is let go: the page changes */
+static void release_all(void)
+{
+    for (int b = 0; b < BI_COUNT; b++) {
+        if (sent_note[b])
+            ui_midi(0x80, sent_note[b] - 1, 0), sent_note[b] = 0;
+        if (pressed_switch[b] && vxt)
+            vxt_switch(vxt, pressed_switch[b] - 1, 0);
+        pressed_switch[b] = 0;
+    }
+    pen(0);
+    pn_release_all(&nav);
+}
+
+static void dial(const PnAction *a)
+{
+    if (a->kind == PN_CHANGE && vxt && !keys_on())
+        vxt_dial(vxt, a->dir * (a->speed == PN_COARSE ? 4 : 1));
+}
+
+static void synth_button(int b, int down)
+{
+    if (!down) {
+        PnAction a;
+        if (sent_note[b])
+            ui_midi(0x80, sent_note[b] - 1, 0), sent_note[b] = 0;
+        if (pressed_switch[b])
+            vxt_switch(vxt, pressed_switch[b] - 1, 0), pressed_switch[b] = 0;
+        if (b == BI_X || b == BI_B)
+            pn_button(&nav, b == BI_X ? PN_X : PN_B, 0, SDL_GetTicks(), &a);
+        if (b == BI_R3)
+            pen(0);
+        return;
+    }
+    if (b == BI_F1) {
+        keys_locked = !keys_locked;
+        say(0, keys_locked ? "the buttons play notes" : "the buttons are the panel");
+        return;
+    }
+    if (b == BI_F2) {
+        set.pen = !set.pen;
+        settings_save();
+        say(0, set.pen ? "right stick: pen, click to touch" : "right stick: Time Trip pad");
+        return;
+    }
+    if (b == BI_R3) {
+        if (set.pen)
+            pen(1);
+        return;
+    }
+    if (keys_on()) {
+        int n = key_of(b);
+        if (n >= 0)
+            sent_note[b] = n + 1, ui_midi(0x90, n, 100);
+        if (b == BI_L1 || b == BI_R1) {
+            octave = SDL_max(-4, SDL_min(4, octave + (b == BI_L1 ? -1 : 1)));
+            say(0, "octave %+d", octave);
+        }
+        if (n >= 0 || b == BI_L1 || b == BI_R1)
+            return;
+    }
+    if (b == BI_X || b == BI_B) {
+        PnAction a;
+        if (pn_button(&nav, b == BI_X ? PN_X : PN_B, 1, SDL_GetTicks(), &a))
+            dial(&a);
+        return;
+    }
+    int sw = switch_of(b);
+    if (sw >= 0)
+        vxt_switch(vxt, sw, 1), pressed_switch[b] = sw + 1;
+}
+
+/* the sticks: left bends and modulates; right moves the pen or the Time Trip pad. Sent when a value changes */
+static void sticks(void)
+{
+    static int bend = 8192, mod, px = 64, py = 64;
+    int b = SDL_max(0, SDL_min(16383, 8192 + (int)lrintf(sx[0] * 8191.f)));
+    int m = (int)lrintf(SDL_max(0.f, sy[0]) * 127.f);
+    if (b != bend)
+        bend = b, ui_midi(0xE0, b & 127, b >> 7);
+    if (m != mod)
+        mod = m, ui_midi(0xB0, 1, m);
+    if (set.pen) {
+        static Uint32 last;
+        Uint32 now = SDL_GetTicks();
+        float step = 0.2f * (float)SDL_min(now - last, 100u); /* 200 LCD pixels a second at full tilt */
+        last = now;
+        if (sx[1] != 0.f || sy[1] != 0.f) {
+            pen_x = SDL_max(0.f, SDL_min(319.f, pen_x + sx[1] * fabsf(sx[1]) * step));
+            pen_y = SDL_max(0.f, SDL_min(239.f, pen_y - sy[1] * fabsf(sy[1]) * step));
+            if (pen_down)
+                pen(1);
+        }
+        return;
+    }
+    int x = SDL_min(127, 64 + (int)lrintf(sx[1] * 64.f)), y = SDL_min(127, 64 + (int)lrintf(sy[1] * 64.f));
+    if (x != px)
+        px = x, ui_midi(0xB0, vxt_controller_cc(2), x);
+    if (y != py)
+        py = y, ui_midi(0xB0, vxt_controller_cc(3), y);
+}
+
+static void draw_pen(void)
+{
+    static Uint32 moved;
+    if (sx[1] != 0.f || sy[1] != 0.f || pen_down)
+        moved = SDL_GetTicks() + 2500;
+    if (!set.pen || SDL_GetTicks() > moved)
+        return;
+    for (int d = -5; d <= 5; d++) {
+        int x = (int)pen_x, y = (int)pen_y;
+        uint32_t c = pen_down ? C_WARN : 0xffffff;
+        if (d == 0)
+            continue;
+        if (x + d >= 0 && x + d < VXT_LCD_W)
+            lcd[y * VXT_LCD_W + x + d] = c;
+        if (y + d >= 0 && y + d < VXT_LCD_H)
+            lcd[(y + d) * VXT_LCD_W + x] = c;
+    }
+}
+
+static void draw_strip(void)
+{
+    char r[96] = "";
+    gfx_fill(0, STRIP_Y, SCREEN_W, SCREEN_H - STRIP_Y, C_BG);
+    if (vxt && state == VXT_READY) {
+        VxtStats s;
+        UaStatus u;
+        vxt_stats(vxt, &s);
+        ua_status(&u);
+        snprintf(r, sizeof r, "%s%s  %d%%  drops %u", keys_on() ? "KEYS  " : "", u.out_name[0] ? "" : "NO OUTPUT", s.load,
+                 s.dropouts);
+        gfx_text(SCREEN_W - 12 - gfx_text_w(r, FONT_SMALL), STRIP_Y + 7, r, s.load > 85 ? C_WARN : C_DIM, FONT_SMALL);
+    }
+    if (SDL_GetTicks() < toast_until)
+        text_fit(12, STRIP_Y + 7, SCREEN_W - 36 - gfx_text_w(r, FONT_SMALL), toast, toast_bad ? C_WARN : C_FG, 0);
+    else
+        gfx_text(12, STRIP_Y + 7, "MENU: samples, cards, quit", C_DIM, FONT_SMALL);
+}
+
+static void lines(int y, const char *const *l)
+{
+    for (; *l; l++, y += 26)
+        gfx_text((SCREEN_W - gfx_text_w(*l, FONT_SMALL)) / 2, y, *l, C_FG, FONT_SMALL);
+}
+
+/* before the synth plays: what is going on, or what is missing */
+static void draw_wait(int have, int sit)
+{
+    static const char *const none[] = {"Put Roland's V-Synth XT System Update 2.02", "(the ZIP file) into this app's \"os\" folder,",
+                                       "then start the app again.", "", "It is not part of the app.", NULL};
+    static const char *const mac[] = {"The \"os\" folder holds the Mac archive (.sit).", "This app reads the ZIP: the PC version of the",
+                                      "update, or the .sit unpacked and zipped again.", NULL};
+    static const char *const first[] = {"The first start boots the real system.", "It takes a few minutes, once.", NULL};
+    gfx_clear(C_BG);
+    gfx_text((SCREEN_W - gfx_text_w("VXT BRICK", FONT_LARGE)) / 2, 120, "VXT BRICK", C_ACC, FONT_LARGE);
+    if (!have) {
+        lines(210, sit ? mac : none);
+        return;
+    }
+    char l[340];
+    const char *const now[] = {l, NULL};
+    if (state == VXT_FAILED)
+        snprintf(l, sizeof l, "%.60s", trouble);
+    else
+        snprintf(l, sizeof l, state == VXT_BOOTING ? "Booting %d%%" : state == VXT_COMPILING ? "Preparing %d%%" : "Loading",
+                 percent);
+    lines(210, now);
+    if (state == VXT_BOOTING) {
+        gfx_rect(170, 250, 300, 16, 1, C_FRAME);
+        gfx_fill(172, 252, 296 * SDL_max(0, SDL_min(100, percent)) / 100, 12, C_ACC);
+        lines(300, first);
+    }
+}
+
+/* ================================================================ buttons */
+static int uap_of(int b)
+{
+    static const int m[] = {[BI_UP] = UAP_UP, [BI_DOWN] = UAP_DOWN, [BI_LEFT] = UAP_LEFT, [BI_RIGHT] = UAP_RIGHT,
+                            [BI_A] = UAP_A, [BI_B] = UAP_B, [BI_X] = UAP_X, [BI_Y] = UAP_Y, [BI_L1] = UAP_L1,
+                            [BI_R1] = UAP_R1};
+    return b <= BI_R1 ? m[b] : -1;
+}
+
+static int np_of(int b)
+{
+    static const int m[] = {[BI_UP] = NP_UP, [BI_DOWN] = NP_DOWN, [BI_LEFT] = NP_LEFT, [BI_RIGHT] = NP_RIGHT,
+                            [BI_A] = NP_A, [BI_B] = NP_B, [BI_X] = NP_X, [BI_Y] = NP_Y, [BI_L1] = NP_L1, [BI_R1] = NP_R1};
+    return b <= BI_R1 ? m[b] : b == BI_START ? NP_START : b == BI_SELECT ? NP_SELECT : -1;
+}
+
+static void button(int b, int down)
+{
+    Uint32 now = SDL_GetTicks();
+    held[b] = down;
+    if (b == BI_MENU) {
+        if (down)
+            uap_menu_press(now);
+        else if (uap_menu_release(now) == UAP_MENU_QUIT) {
+            release_all();
+            np_close();
+            page = page == PAGE_SYNTH ? PAGE_MENU : PAGE_SYNTH;
+        }
+        return;
+    }
+    if (down && uap_menu_held())
+        uap_menu_combo();
+    if (!down) {
+        synth_button(b, 0); /* what it held, wherever we are now */
+        return;
+    }
+    if (uap_is_open()) {
+        if (uap_of(b) >= 0)
+            uap_button(uap_of(b));
+    } else if (np_is_open()) {
+        int r = np_of(b) >= 0 ? np_button(np_of(b)) : NP_OPEN;
+        if (r == NP_SAVED && naming_card)
+            card_named();
+        if (r != NP_OPEN)
+            naming_card = 0;
+    } else if (page == PAGE_MENU)
+        menu_button(b);
+    else if (page == PAGE_FILES)
+        files_button(b);
+    else if (vxt && state == VXT_READY)
+        synth_button(b, 1);
+}
+
+/* the lists' D-pad repeats while it is held */
+static void list_repeat(void)
+{
+    static Uint32 next;
+    int b = held[BI_UP] ? BI_UP : held[BI_DOWN] ? BI_DOWN : -1;
+    Uint32 now = SDL_GetTicks();
+    if (b < 0 || page == PAGE_SYNTH || uap_is_open() || np_is_open())
+        next = now + 350;
+    else if (now >= next) {
+        next = now + 80;
+        page == PAGE_MENU ? menu_button(b) : files_button(b);
+    }
+}
+
+/* ================================================================ tests */
+/* VX_TEST: a file of what to do and when, in milliseconds after the synth is ready: "<ms> press <button name>",
+ * "<ms> release <button name>", "<ms> voice <0|1>" (a buzz as the audio input), "<ms> stick <0|1> <x> <y>", "<ms> shot <file.bmp>", "<ms> quit" */
+static FILE *test;
+static long test_at = -1;
+static char test_do[300];
+static Uint32 test_t0;
+
+static void test_next(void)
+{
+    char line[320];
+    test_at = -1;
+    if (fgets(line, sizeof line, test) && sscanf(line, "%ld %299[^\n]", &test_at, test_do) != 2)
+        test_at = -1;
+}
+
+static void test_open(const char *path)
+{
+    test = path && *path ? fopen(path, "r") : NULL;
+    if (test)
+        test_next();
+}
+
+static void test_tick(int full)
+{
+    char what[16] = "", arg[256] = "";
+    if (!test || (!test_t0 && vxt && state != VXT_READY && state != VXT_FAILED))
+        return;
+    if (!test_t0)
+        test_t0 = SDL_GetTicks();
+    while (test_at >= 0 && SDL_GetTicks() - test_t0 >= (Uint32)test_at) {
+        sscanf(test_do, "%15s %255[^\n]", what, arg);
+        for (int b = 0; b < BI_COUNT; b++)
+            if (!strcasecmp(arg, bi_button_names[b]) && (!strcmp(what, "press") || !strcmp(what, "release")))
+                button(b, what[0] == 'p');
+        int i;
+        float x, y;
+        if (!strcmp(what, "stick") && sscanf(arg, "%d %f %f", &i, &x, &y) == 3 && (i == 0 || i == 1))
+            sx[i] = x, sy[i] = y;
+        if (!strcmp(what, "shot")) {
+            SDL_Surface *s = SDL_CreateRGBSurfaceWithFormat(0, W, H, 32, SDL_PIXELFORMAT_ARGB8888);
+            present(full);
+            if (s && SDL_RenderReadPixels(ren, NULL, SDL_PIXELFORMAT_ARGB8888, s->pixels, s->pitch) == 0)
+                SDL_SaveBMP(s, arg);
+            SDL_FreeSurface(s);
+        }
+        if (!strcmp(what, "voice"))
+            atomic_store(&test_voice, atoi(arg));
+        if (!strcmp(what, "quit"))
+            quit = 1;
+        test_next();
+        if (!strcmp(what, "shot") || !strcmp(what, "press"))
+            break; /* one a frame, so a picture shows what the press before it did */
+    }
+}
+
+/* ================================================================ main */
+int main(void)
+{
+    /* the engine has four threads of its own: every core for them, brickio's audio thread comes first by priority */
+    setenv("VX_PIN", "0", 0);
+    ua_pin("VX");
+    perf_init("VX", NULL);
+    settings_load();
+    SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_JOYSTICK) < 0) {
+        fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
+        return 1;
+    }
+    SDL_ShowCursor(SDL_DISABLE);
+    win = SDL_CreateWindow("VXT Brick", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, W, H,
+                           SDL_WINDOW_SHOWN | (env_int("VX_WINDOWED", 0) ? 0 : SDL_WINDOW_FULLSCREEN));
+    if (!win)
+        return 1;
+    make_screen(1);
+    gfx_target(ui);
+    pn_init(&nav);
+    bi_init("VX");
+    bi_open_joysticks();
+    uap_set_title("VXT Brick");
+
+    int sit, have = find_package(&sit);
+    if (have)
+        engine_start();
+    UaConfig ac = {.app = "VX", .process = process, .log = perf_log, .settings = "audio.txt", .opened = audio_opened,
+                   .rate = RATE};
+    ua_start(&ac);
+    midi_start(NULL, NULL);
+    ua_wifi(0);
+
+    test_open(getenv("VX_TEST"));
+    while (!quit) {
+        Uint32 t0 = SDL_GetTicks();
+        SDL_Event e;
+        while (SDL_PollEvent(&e)) {
+            if (e.type == SDL_QUIT)
+                quit = 1;
+            else if (e.type == SDL_RENDER_TARGETS_RESET)
+                screen_reset = SDL_max(screen_reset, 1);
+            else if (e.type == SDL_RENDER_DEVICE_RESET)
+                screen_reset = 2;
+            else if (e.type == SDL_JOYDEVICEADDED)
+                bi_open_joysticks();
+            ua_event(&e);
+            BiEvent ev[8];
+            int n = bi_event(&e, ev, 8);
+            for (int i = 0; i < n; i++)
+                if (ev[i].type == BI_EV_STICK)
+                    sx[ev[i].stick] = ev[i].x, sy[ev[i].stick] = ev[i].y;
+                else
+                    button(ev[i].button, ev[i].down);
+        }
+        if (uap_menu_tick(SDL_GetTicks()) == UAP_MENU_OPEN)
+            release_all();
+        PnAction a[4];
+        int n = pn_tick(&nav, SDL_GetTicks(), a, 4);
+        for (int i = 0; i < n; i++)
+            dial(&a[i]);
+        list_repeat();
+        engine_tick();
+        if (vxt && state == VXT_READY)
+            sticks();
+        int notes = ua_tick();
+        for (int bit = 1; bit <= UA_NOTE_LAST; bit <<= 1)
+            if (notes & bit) {
+                char nb[96];
+                say(0, "%s", ua_note_text(bit, nb, sizeof nb));
+            }
+
+        if (vxt && state == VXT_READY)
+            vxt_lcd(vxt, lcd);
+        int over = page != PAGE_SYNTH || uap_is_open() || np_is_open(), waiting = !vxt || state != VXT_READY;
+        if (page == PAGE_MENU)
+            draw_menu();
+        else if (page == PAGE_FILES)
+            draw_files();
+        else if (waiting)
+            draw_wait(have, sit);
+        else if (over)
+            backdrop();
+        else
+            draw_pen(), draw_strip();
+        UapDraw d = pop_draw();
+        if (np_is_open())
+            np_draw(&d, 0, 0, SCREEN_W, SCREEN_H);
+        if (uap_is_open())
+            uap_draw(&d, 0, 0, SCREEN_W, SCREEN_H);
+        if (over && SDL_GetTicks() < toast_until) {
+            gfx_fill(0, STRIP_Y, SCREEN_W, SCREEN_H - STRIP_Y, C_BG);
+            text_fit(12, STRIP_Y + 7, SCREEN_W - 24, toast, toast_bad ? C_WARN : C_FG, 0);
+        }
+        present(over || waiting);
+        test_tick(over || waiting);
+        perf_frame((uint64_t)(SDL_GetTicks() - t0) * 1000);
+        perf_tick();
+        Uint32 spent = SDL_GetTicks() - t0, frame = 33; /* the engine draws its screen 30 times a second */
+        if (spent < frame)
+            SDL_WaitEventTimeout(NULL, (int)(frame - spent)); /* a button is acted on at once */
+    }
+
+    release_all();
+    if (vxt && state == VXT_READY) {
+        static const char *const bye[] = {"Keeping the synth's memory ...", NULL};
+        gfx_clear(C_BG);
+        lines(220, bye);
+        present(1);
+    }
+    engine_stop(1);
+    midi_stop();
+    ua_stop();
+    settings_save();
+    perf_close();
+    SDL_Quit();
+    return 0;
+}

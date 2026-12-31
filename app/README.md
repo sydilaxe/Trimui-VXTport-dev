@@ -1,0 +1,68 @@
+# VXT Brick
+
+The [vxt](https://github.com/zerosize-audio/vxt) V-Synth XT emulator as a standalone app for the TrimUI Brick Pro
+on MustardOS. The synth's own screen fills the display and the buttons are its front panel. Sound and MIDI go
+straight to a USB interface through [brickio](lib/brickio), with no host, plugin window or mouse between.
+
+**Not yet run on a Brick.** It was built and tried on a PC. Whether a Brick Pro keeps up in real time, and with how
+many voices, is unknown until someone measures it: see [Is it fast enough?](#is-it-fast-enough)
+
+## Install
+
+1. Copy `VXTBrick-mustardos.muxapp` to `ARCHIVE/` on the card and install it from Applications > Archive Manager.
+2. Put Roland's *V-Synth XT System Update 2.02*, the ZIP file, into `MUOS/application/VXTBrick/os/`. It is Roland's
+   software and not part of this app. The Mac archive (`.sit`) does not work as it is.
+3. Start VXT Brick. The first start boots the real system and prepares its code, which takes minutes. After that it goes
+   on where you left it.
+
+## Buttons
+
+| | Panel | Keys (hold R2, or F1 to stay) |
+|---|---|---|
+| D-pad | the cursor | C, D, E, F: down, left, up, right |
+| A / Y | ENTER / EXIT | high C / A |
+| X / B | value up / down | B / G |
+| L1 / R1 | bank down / up | octave down / up |
+| L2 | SHIFT | |
+| SELECT / START | MODE / MENU | |
+| L3 | PREVIEW | |
+| Left stick | pitch bend, up: modulation | the same |
+| Right stick | a pen on the synth's screen, R3 touches | the same |
+| F2 | right stick: pen, or the Time Trip pad | |
+| MENU | tap: the app's menu; hold: audio settings | the same |
+
+The line at the bottom shows the last message, the main engine thread's load in percent of real time, and how many
+times the sound was late.
+
+## The menu
+
+- **Import samples**: WAV and AIFF files from any folder: one, the marked ones or all.
+- **CompactFlash**: insert a card image (`.img`), make a new one of 128 MB, or eject it. The files are in `cards/`. Changes
+  are written back to the image, so keep a copy of an image of a real card.
+- **System**: V-Synth, VC-1 (D-50) or VC-2 (Vocal Designer). Each keeps its own memory.
+- **VC-2** needs a voice: plug in a USB interface with an input. Its input is chosen in the audio settings.
+- **Latency**: how much sound is kept ready ahead, on top of the interface's own buffer. Lower it until it crackles.
+- **Forget the synth's memory**: start from the system's fresh state.
+
+The synth's memory (patches, samples, the screen it was on) is kept when you quit. Use *Save project*, and a card, for
+what you want to keep for good.
+
+## Is it fast enough?
+
+Play, and look at the numbers at the bottom right: `drops` should stay still. `log.txt` in the app's folder has the
+details, and `sysinfo.txt` the state of the system. `VX_HELPERS` in `launch.sh` sets how many threads render voices.
+
+## Build
+
+    make            # build/trimui/vxtbrick
+    make package    # build/VXTBrick-mustardos.muxapp
+    make desktop    # for this computer, with SDL2: VX_WINDOWED=1 build/desktop/vxtbrick
+
+It needs Rust with the `aarch64-unknown-linux-gnu` target, cmake, and `pip install ziglang==0.14.1 cargo-zigbuild`.
+`VX_TEST=file` plays a script of button presses and takes pictures (see `test_open` in `src/main.c`).
+
+`lib/brickio` is a copy, made by brickio's `tools/brickio-sync.sh`; its version is in `lib/brickio/BRICKIO_VERSION`.
+
+## Licence
+
+GPL-3.0, as vxt. brickio is GPL-3.0-or-later. "V-Synth" is Roland's name; this project has nothing to do with Roland.

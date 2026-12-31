@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/vsynth-pkg", "crates/ssfdc", "crates/fat16", "crates/sh4", "crates/jit", "crates/esp-dsp", "crates/esp-jit", "crates/esp-native", "crates/machine", "crates/engine"]
+members = ["crates/vsynth-pkg", "crates/ssfdc", "crates/fat16", "crates/sh4", "crates/jit", "crates/esp-dsp", "crates/esp-jit", "crates/esp-native", "crates/machine", "crates/engine", "crates/brick"]
 
 [workspace.package]
 edition = "2024"

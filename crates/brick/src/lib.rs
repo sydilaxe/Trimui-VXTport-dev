@@ -1,0 +1,412 @@
+//! The engine behind the C interface in `app/vxt.h`, for the TrimUI Brick app.
+//!
+//! The app's main thread owns the [`EngineHandle`]; the audio thread owns the [`AudioPort`]. Nothing here is
+//! shared between them but atomics.
+
+use std::cell::UnsafeCell;
+use std::ffi::{CStr, c_char, c_int};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use vxt_engine::controllers::{Controller, cc};
+use vxt_engine::disk::AudioFile;
+use vxt_engine::flow::{FlowReply, FlowRequest};
+use vxt_engine::{
+    AudioPort, CardFileReply, CardMode, Config, Engine, EngineHandle, Options, PanelInput, RestoreReport, Status, Switch,
+};
+
+/// The engine's sample rate, which is the app's.
+const RATE: u64 = 44_100;
+/// The most frames the engine may keep ready when the machine is too slow for what was asked: 93 ms. More would
+/// only make the keys feel slower.
+const MAX_FILL: usize = 4096;
+/// Frames converted at once on the audio thread.
+const BLOCK: usize = 256;
+
+/// The app's settings, `VxtConfig` in C.
+#[repr(C)]
+pub struct VxtConfig {
+    package: *const c_char,
+    cache_dir: *const c_char,
+    state: *const c_char,
+    card: *const c_char,
+    system: c_int,
+    voice_helpers: c_int,
+    fill: c_int,
+}
+
+/// `VxtStats` in C.
+#[repr(C)]
+pub struct VxtStats {
+    load: c_int,
+    dropouts: u32,
+    fill: c_int,
+    max_fill: c_int,
+    busy: c_int,
+}
+
+/// A running engine.
+pub struct Vxt {
+    engine: EngineHandle,
+    port: UnsafeCell<AudioPort>,
+    fill: AtomicUsize,
+    /// Worker time and frames at the last look, and the load then.
+    load: Mutex<(u64, u64, c_int)>,
+}
+
+/// # Safety
+/// `p` is null or a C string.
+unsafe fn text<'a>(p: *const c_char) -> Option<&'a str> {
+    // SAFETY: the caller's promise.
+    (!p.is_null()).then(|| unsafe { CStr::from_ptr(p) }).and_then(|s| s.to_str().ok()).filter(|s| !s.is_empty())
+}
+
+/// Copies `s` with a final zero, cut to fit.
+///
+/// # Safety
+/// `out` is null or has room for `n` bytes.
+unsafe fn put(out: *mut c_char, n: c_int, s: &str) {
+    let Ok(n) = usize::try_from(n) else { return };
+    if out.is_null() || n == 0 {
+        return;
+    }
+    let mut end = s.len().min(n - 1);
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    // SAFETY: `end + 1 <= n` bytes fit, and `s` is not part of `out`.
+    unsafe {
+        std::ptr::copy_nonoverlapping(s.as_ptr(), out.cast(), end);
+        out.add(end).write(0);
+    }
+}
+
+fn to_c(n: usize) -> c_int {
+    c_int::try_from(n).unwrap_or(c_int::MAX)
+}
+
+/// # Safety
+/// `c` points to a filled `VxtConfig`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vxt_start(c: *const VxtConfig) -> *mut Vxt {
+    // SAFETY: the caller's promise, for the struct and the strings in it.
+    let (c, package, cache, state, card) = unsafe {
+        let c = &*c;
+        (c, text(c.package), text(c.cache_dir), text(c.state), text(c.card))
+    };
+    let (Some(package), Some(cache)) = (package, cache) else { return std::ptr::null_mut() };
+    let fill = usize::try_from(c.fill).unwrap_or(0).clamp(128, MAX_FILL);
+    let config = Config {
+        card: match c.system {
+            1 => CardMode::Vc1,
+            2 => CardMode::Vc2,
+            _ => CardMode::VSynth,
+        },
+        options: Options {
+            voice_helpers: usize::try_from(c.voice_helpers).unwrap_or(0).min(3),
+            dsp_thread: true,
+            target_fill_frames: fill,
+            max_grow_frames: MAX_FILL,
+            preroll_frames: MAX_FILL,
+            ..Options::default()
+        },
+        restore: state.and_then(|p| std::fs::read(p).ok()),
+        pc_card: card.map(PathBuf::from),
+        ..Config::new(package, cache)
+    };
+    let Ok(mut engine) = Engine::start(config) else { return std::ptr::null_mut() };
+    let Some(port) = engine.take_audio() else { return std::ptr::null_mut() };
+    engine.set_framebuffer_enabled(true);
+    let v = Vxt { engine, port: UnsafeCell::new(port), fill: AtomicUsize::new(fill), load: Mutex::new((0, 0, 0)) };
+    Box::into_raw(Box::new(v))
+}
+
+/// # Safety
+/// `v` came from [`vxt_start`] and is not used again, on any thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vxt_stop(v: *mut Vxt) {
+    if !v.is_null() {
+        // SAFETY: the caller's promise.
+        drop(unsafe { Box::from_raw(v) });
+    }
+}
+
+/// # Safety
+/// `v` came from [`vxt_start`]; the pointers are null or have room.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vxt_status(v: *const Vxt, percent: *mut c_int, out: *mut c_char, n: c_int) -> c_int {
+    // SAFETY: the caller's promise.
+    let v = unsafe { &*v };
+    let (code, done, why) = match v.engine.status() {
+        Status::Starting => (0, 0.0, String::new()),
+        Status::Booting { percent } => (1, percent, String::new()),
+        Status::LoadingSnapshot => (2, 0.0, String::new()),
+        Status::Compiling { percent } => (3, percent, String::new()),
+        Status::Ready { .. } => {
+            let note = match v.engine.restore_report() {
+                RestoreReport::Fresh(why) => why,
+                _ => String::new(),
+            };
+            (4, 100.0, note)
+        }
+        Status::Failed(why) => (5, 0.0, why),
+    };
+    // SAFETY: the caller's promise.
+    unsafe {
+        if !percent.is_null() {
+            percent.write(done as c_int);
+        }
+        put(out, n, &why);
+    }
+    code
+}
+
+/// # Safety
+/// `v` came from [`vxt_start`], `s` has room.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vxt_stats(v: *mut Vxt, s: *mut VxtStats) {
+    // SAFETY: the caller's promise.
+    let v = unsafe { &*v };
+    let now = v.engine.stats();
+    let mut load = v.load.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let frames = now.produced_frames.saturating_sub(load.1);
+    // A third of a second at least, for a steady number.
+    if frames >= RATE / 3 {
+        let busy = now.worker_busy_nanos.saturating_sub(load.0);
+        let percent = busy.saturating_mul(RATE) / frames / 10_000_000;
+        *load = (now.worker_busy_nanos, now.produced_frames, c_int::try_from(percent).unwrap_or(999));
+    }
+    let stats = VxtStats {
+        load: load.2,
+        dropouts: u32::try_from(now.underrun_calls).unwrap_or(u32::MAX),
+        fill: to_c(v.fill.load(Ordering::Relaxed)),
+        max_fill: to_c(MAX_FILL),
+        busy: c_int::from(v.engine.flow_busy() || v.engine.card_status().busy),
+    };
+    // SAFETY: the caller's promise.
+    unsafe { s.write(stats) };
+}
+
+/// # Safety
+/// `v` came from [`vxt_start`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vxt_set_fill(v: *mut Vxt, frames: c_int) {
+    // SAFETY: the caller's promise.
+    let v = unsafe { &*v };
+    v.fill.store(usize::try_from(frames).unwrap_or(0).clamp(128, MAX_FILL), Ordering::Relaxed);
+}
+
+/// # Safety
+/// Only the audio thread calls this; `v` came from [`vxt_start`]; `out`, and `input` if not null, hold `frames`
+/// stereo frames.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vxt_audio(v: *mut Vxt, input: *const f32, out: *mut f32, frames: c_int) {
+    let frames = usize::try_from(frames).unwrap_or(0);
+    // SAFETY: the caller's promise; the port belongs to the audio thread alone.
+    let (v, port, out) = unsafe {
+        let v = &*v;
+        (v, &mut *v.port.get(), std::slice::from_raw_parts_mut(out, frames * 2))
+    };
+    let fill = v.fill.load(Ordering::Relaxed);
+    if port.fill_setting() != fill {
+        port.set_target_fill(fill);
+    }
+    if port.host_pull() != frames {
+        port.set_host_pull(frames);
+    }
+    if !port.is_ready() {
+        out.fill(0.0);
+        return;
+    }
+    if !input.is_null() {
+        // SAFETY: the caller's promise.
+        let input = unsafe { std::slice::from_raw_parts(input, frames * 2) };
+        port.push_input_frames(input.as_chunks::<2>().0);
+    }
+    for out in out.as_chunks_mut::<2>().0.chunks_mut(BLOCK) {
+        port.pop_frames(out);
+    }
+}
+
+/// # Safety
+/// As [`vxt_audio`]; `bytes` holds `n` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vxt_midi(v: *mut Vxt, bytes: *const u8, n: c_int, frame: c_int) {
+    let Ok(n) = usize::try_from(n) else { return };
+    // SAFETY: the caller's promise; the port belongs to the audio thread alone.
+    let (port, bytes) = unsafe { (&mut *(*v).port.get(), std::slice::from_raw_parts(bytes, n)) };
+    let at = port.consumed() + port.target_fill() as u64 + u64::try_from(frame).unwrap_or(0);
+    port.send_midi(at, bytes);
+}
+
+/// # Safety
+/// `v` came from [`vxt_start`], `out` has room for the screen.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vxt_lcd(v: *const Vxt, out: *mut u32) -> c_int {
+    // SAFETY: the caller's promise.
+    let Some(pixels) = (unsafe { &*v }).engine.framebuffer() else { return 0 };
+    let n = pixels.len().min(320 * 240);
+    // SAFETY: `n` pixels fit.
+    unsafe { std::ptr::copy_nonoverlapping(pixels.as_ptr(), out, n) };
+    1
+}
+
+/// # Safety
+/// `v` came from [`vxt_start`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vxt_switch(v: *const Vxt, sw: c_int, down: c_int) {
+    if let Some(&switch) = usize::try_from(sw).ok().and_then(|i| Switch::ALL.get(i)) {
+        // SAFETY: the caller's promise.
+        unsafe { &*v }.engine.send_panel_input(PanelInput::Switch { switch, down: down != 0 });
+    }
+}
+
+/// # Safety
+/// `v` came from [`vxt_start`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vxt_dial(v: *const Vxt, steps: c_int) {
+    let steps = steps.clamp(-64, 64) as i8;
+    // SAFETY: the caller's promise.
+    unsafe { &*v }.engine.send_panel_input(PanelInput::Dial { steps });
+}
+
+/// # Safety
+/// `v` came from [`vxt_start`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vxt_touch(v: *const Vxt, x: c_int, y: c_int, down: c_int) {
+    let input = PanelInput::Touch { x: x.clamp(0, 319) as u16, y: y.clamp(0, 239) as u16, down: down != 0 };
+    // SAFETY: the caller's promise.
+    unsafe { &*v }.engine.send_panel_input(input);
+}
+
+/// The CC of controller `which`, in the order of [`Controller::ALL`].
+#[unsafe(no_mangle)]
+pub extern "C" fn vxt_controller_cc(which: c_int) -> c_int {
+    usize::try_from(which).ok().and_then(|i| Controller::ALL.get(i)).map_or(-1, |&c| c_int::from(cc(c)))
+}
+
+/// # Safety
+/// `v` came from [`vxt_start`]; `paths` holds `n` C strings.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vxt_import(v: *const Vxt, paths: *const *const c_char, n: c_int) -> c_int {
+    let mut files = Vec::new();
+    for i in 0..usize::try_from(n).unwrap_or(0) {
+        // SAFETY: the caller's promise.
+        let Some(path) = (unsafe { text(*paths.add(i)) }).map(Path::new) else { return 0 };
+        let Ok(bytes) = std::fs::read(path) else { return 0 };
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        files.push(AudioFile { name, bytes });
+    }
+    // SAFETY: the caller's promise.
+    c_int::from(!files.is_empty() && unsafe { &*v }.engine.run_flow(FlowRequest::ImportSamples(files)))
+}
+
+/// # Safety
+/// `v` came from [`vxt_start`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vxt_save_project(v: *const Vxt) -> c_int {
+    // SAFETY: the caller's promise.
+    c_int::from(unsafe { &*v }.engine.run_flow(FlowRequest::SaveProject))
+}
+
+/// # Safety
+/// `v` came from [`vxt_start`]; `path` is a C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vxt_card_insert(v: *const Vxt, path: *const c_char) -> c_int {
+    // SAFETY: the caller's promise.
+    let (v, path) = unsafe { (&*v, text(path)) };
+    c_int::from(path.is_some_and(|p| v.engine.insert_card(p)))
+}
+
+/// # Safety
+/// `v` came from [`vxt_start`]; `path` is a C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vxt_card_create(v: *const Vxt, path: *const c_char, megabytes: c_int) -> c_int {
+    // SAFETY: the caller's promise.
+    let (v, path) = unsafe { (&*v, text(path)) };
+    let bytes = u64::try_from(megabytes).unwrap_or(0) << 20;
+    c_int::from(path.is_some_and(|p| v.engine.create_card(p, bytes)))
+}
+
+/// # Safety
+/// `v` came from [`vxt_start`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vxt_card_eject(v: *const Vxt) -> c_int {
+    // SAFETY: the caller's promise.
+    c_int::from(unsafe { &*v }.engine.eject_card())
+}
+
+fn name_of(path: &Path) -> String {
+    path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+fn flow_text(reply: &FlowReply) -> String {
+    match reply {
+        FlowReply::Imported(waves) => match waves.as_slice() {
+            [one] => format!("{} is sample {}", one.name.trim(), one.number),
+            [first, .., last] => format!("{} samples, numbers {} to {}", waves.len(), first.number, last.number),
+            [] => "no samples".into(),
+        },
+        FlowReply::Saved { .. } => "project saved".into(),
+        _ => "done".into(),
+    }
+}
+
+/// # Safety
+/// `v` came from [`vxt_start`]; `out` has room for `n` bytes, `ok` for a number.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vxt_result(v: *const Vxt, out: *mut c_char, n: c_int, ok: *mut c_int) -> c_int {
+    // SAFETY: the caller's promise.
+    let v = unsafe { &*v };
+    let flow = || v.engine.take_flow_result().map(|r| r.map(|r| flow_text(&r)).map_err(|e| e.to_string()));
+    let card = || {
+        v.engine.take_card_result().map(|r| match r {
+            Ok(CardFileReply::Created { path, .. }) => Ok(format!("card {} made and inserted", name_of(&path))),
+            Ok(CardFileReply::Inserted { path, .. }) => Ok(format!("card {} inserted", name_of(&path))),
+            Ok(CardFileReply::Ejected { path }) => Ok(format!("card {} ejected", name_of(&path))),
+            Err(e) => Err(e.to_string()),
+        })
+    };
+    let Some(result) = flow().or_else(card) else { return 0 };
+    let (good, line) = match result {
+        Ok(line) => (1, line),
+        Err(line) => (0, line),
+    };
+    // SAFETY: the caller's promise.
+    unsafe {
+        put(out, n, &line);
+        ok.write(good);
+    }
+    1
+}
+
+/// # Safety
+/// `v` came from [`vxt_start`]; `out` has room for `n` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vxt_card_path(v: *const Vxt, out: *mut c_char, n: c_int) {
+    // SAFETY: the caller's promise.
+    unsafe {
+        let path = (*v).engine.card_status().path.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+        put(out, n, &path);
+    }
+}
+
+/// # Safety
+/// `v` came from [`vxt_start`]; `path` is a C string; `out` has room for `n` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vxt_save_state(v: *const Vxt, path: *const c_char, out: *mut c_char, n: c_int) -> c_int {
+    // SAFETY: the caller's promise.
+    let (v, path) = unsafe { (&*v, text(path)) };
+    let Some(path) = path else { return -1 };
+    let saved = v.engine.request_state(Duration::from_secs(10)).map_err(|e| e.to_string()).and_then(|bytes| {
+        // Written whole before it takes the old one's place.
+        let part = format!("{path}.part");
+        std::fs::write(&part, bytes).and_then(|()| std::fs::rename(&part, path)).map_err(|e| e.to_string())
+    });
+    let Err(why) = saved else { return 0 };
+    // SAFETY: the caller's promise.
+    unsafe { put(out, n, &why) };
+    -1
+}
