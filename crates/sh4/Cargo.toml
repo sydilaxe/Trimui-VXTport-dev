@@ -1,0 +1,18 @@
+[package]
+name = "sh4"
+version = "0.1.0"
+description = "SH-4 (SH7750, little-endian) CPU interpreter"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+
+[features]
+# Diagnostic output of the core (the MMUCR.AT warning). Off in release builds, which print nothing.
+profiling = []
+
+[lints]
+workspace = true
