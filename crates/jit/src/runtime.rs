@@ -657,6 +657,13 @@ impl<H: JitHost> Bus for Wrap<'_, H> {
         self.host.bus().read16(addr)
     }
     #[inline]
+    fn fetch(&mut self, addr: u32) -> u16 {
+        match self.host.bus().ram16(addr) {
+            Some(v) => v,
+            None => self.read16(addr),
+        }
+    }
+    #[inline]
     fn read32(&mut self, addr: u32) -> u32 {
         self.touch(addr, false);
         self.host.bus().read32(addr)
@@ -788,55 +795,73 @@ fn cycle_limit(ctx: &BlockCtx, event_limit: u64) -> u64 {
 /// ran on the helper without one (an access to a register of the CPU itself) left for no other
 /// reason. Anything the dispatcher has to see (an interrupt, a stop, a block that is not linked or that
 /// became hot) ends the run.
-fn resume<H: JitHost>(ctx: &mut BlockCtx, clk: &mut Clock, cpu: &Cpu, host: &mut H, dn: bool, hot: u64) -> bool {
-    if clk.kind & !EXIT_MMIO != 0 || cpu.is_sleeping() {
-        return false;
-    }
-    if clk.kind != 0 || ctx.cycles >= ctx.cycle_limit {
-        let now = clk.start_cycles + ctx.cycles;
-        host.set_position(ctx.last_pc, clk.start_steps + ctx.steps - 1);
-        host.advance(clk.synced, now);
-        clk.synced = now;
-        let Some(budget) = host.resume(cpu, now) else {
+fn resume<H: JitHost>(ctx: &mut BlockCtx, clk: &mut Clock, cpu: &mut Cpu, host: &mut H, dn: bool, hot: u64) -> bool {
+    // Whether the host just did the CPU's work.
+    let mut took = false;
+    loop {
+        if clk.kind & !EXIT_MMIO != 0 || cpu.is_sleeping() {
             return false;
+        }
+        if clk.kind != 0 || ctx.cycles >= ctx.cycle_limit {
+            let now = clk.start_cycles + ctx.cycles;
+            host.set_position(ctx.last_pc, clk.start_steps + ctx.steps - 1);
+            if took {
+                host.advance_far(clk.synced, now);
+            } else {
+                host.advance(clk.synced, now);
+            }
+            clk.synced = now;
+            let Some(budget) = host.resume(cpu, now) else {
+                return false;
+            };
+            clk.event_limit = budget.limit - clk.start_cycles;
+            ctx.cycle_limit = cycle_limit(ctx, clk.event_limit);
+            if ctx.cycles >= ctx.cycle_limit {
+                return false;
+            }
+            ctx.irq = budget.irq;
+            clk.events = host.event_state();
+        } else if cpu.sr & (sh4::cpu::sr::BL | sh4::cpu::sr::IMASK) < ctx.irq || host.bus().code_pages_dirty() {
+            return false;
+        }
+        let (pc, key) = (cpu.pc, Key::of_cpu(cpu));
+        if (cpu.fpscr & sh4::cpu::fpscr::DN != 0) != dn {
+            return false;
+        }
+        let bit = (pc >> 1) as usize & (STOP_BITS - 1);
+        let slot = ((pc >> 1) ^ (pc >> 13) ^ u32::from(key.bits())) as usize & (DIRECT_SLOTS - 1);
+        // SAFETY: `stops` has `STOP_BYTES` bytes and `links` and `link_hits` have `DIRECT_SLOTS` entries for the
+        // whole run (see `BlockCtx`), and the masks keep the indices inside. The compiled code is not
+        // running.
+        let (stop, link, hits) = unsafe {
+            (*ctx.stops.add(bit >> 3) >> (bit & 7) & 1 != 0, *ctx.links.add(slot), &mut *ctx.link_hits.add(slot))
         };
-        clk.event_limit = budget.limit - clk.start_cycles;
-        ctx.cycle_limit = cycle_limit(ctx, clk.event_limit);
-        if ctx.cycles >= ctx.cycle_limit {
+        let steps = u64::from(link.key_steps >> 8);
+        if stop && let Some(steps) = host.take_over(cpu) {
+            // `execute` adds the cycles of the run to `retired`.
+            cpu.retired = cpu.retired.wrapping_sub(steps);
+            ctx.steps += steps;
+            ctx.cycles += steps;
+            ctx.last_pc = pc;
+            clk.kind = 0;
+            took = true;
+            continue;
+        }
+        if stop || link.pc != pc || link.key_bits() != key.bits() || link.func == 0 || ctx.steps + steps > ctx.step_limit {
             return false;
         }
-        ctx.irq = budget.irq;
-        clk.events = host.event_state();
-    } else if cpu.sr & (sh4::cpu::sr::BL | sh4::cpu::sr::IMASK) < ctx.irq || host.bus().code_pages_dirty() {
-        return false;
-    }
-    let (pc, key) = (cpu.pc, Key::of_cpu(cpu));
-    if (cpu.fpscr & sh4::cpu::fpscr::DN != 0) != dn {
-        return false;
-    }
-    let bit = (pc >> 1) as usize & (STOP_BITS - 1);
-    let slot = ((pc >> 1) ^ (pc >> 13) ^ u32::from(key.bits())) as usize & (DIRECT_SLOTS - 1);
-    // SAFETY: `stops` has `STOP_BYTES` bytes and `links` and `link_hits` have `DIRECT_SLOTS` entries for the
-    // whole run (see `BlockCtx`), and the masks keep the indices inside. The compiled code is not
-    // running.
-    let (stop, link, hits) = unsafe {
-        (*ctx.stops.add(bit >> 3) >> (bit & 7) & 1 != 0, *ctx.links.add(slot), &mut *ctx.link_hits.add(slot))
-    };
-    let steps = u64::from(link.key_steps >> 8);
-    if stop || link.pc != pc || link.key_bits() != key.bits() || link.func == 0 || ctx.steps + steps > ctx.step_limit {
-        return false;
-    }
-    if hot > 0 {
-        // Compiled code that counted up to `hot` left for the dispatcher to see it.
-        let reached = *hits == hot;
-        *hits += 1;
-        if reached || *hits == hot {
-            return false;
+        if hot > 0 {
+            // Compiled code that counted up to `hot` left for the dispatcher to see it.
+            let reached = *hits == hot;
+            *hits += 1;
+            if reached || *hits == hot {
+                return false;
+            }
         }
+        clk.kind = 0;
+        ctx.entry = link.func;
+        return true;
     }
-    clk.kind = 0;
-    ctx.entry = link.func;
-    true
 }
 
 /// Run compiled block `func` against `cpu` and `host`, starting at `start`, and chain into the
@@ -931,7 +956,7 @@ pub fn execute<H: JitHost>(
                 break;
             }
             // SAFETY: the pointers `env` holds for the steps; no compiled code is running.
-            let (cpu, host) = unsafe { (&*env.cpu, &mut *env.host) };
+            let (cpu, host) = unsafe { (&mut *env.cpu, &mut *env.host) };
             if resume(&mut ctx, &mut env.clk, cpu, host, dn, hot) {
                 continue;
             }

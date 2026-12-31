@@ -30,6 +30,11 @@ pub trait Bus {
     fn read16(&mut self, addr: u32) -> u16;
     /// Read a 32-bit longword (address 4-aligned).
     fn read32(&mut self, addr: u32) -> u32;
+    /// Read an instruction (address 2-aligned): the same as [`Bus::read16`], which a bus may do quicker.
+    #[inline]
+    fn fetch(&mut self, addr: u32) -> u16 {
+        self.read16(addr)
+    }
     /// Write a byte.
     fn write8(&mut self, addr: u32, value: u8);
     /// Write a 16-bit word.
@@ -44,6 +49,13 @@ pub trait Bus {
     }
 
     // ---- JIT support: all defaults are "nothing special", which the interpreter ignores. ----
+
+    /// The 16-bit word at `phys` when it is RAM that reads without any effect; `None` elsewhere, or always.
+    #[inline]
+    fn ram16(&self, phys: u32) -> Option<u16> {
+        let _ = phys;
+        None
+    }
 
     /// Whether an access to physical address `phys` is plain memory: RAM, or flash for reads.
     /// Such an access has no effect beyond its data, so the JIT may run it without first

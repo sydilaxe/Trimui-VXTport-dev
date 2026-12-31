@@ -32,6 +32,15 @@ pub(crate) trait Ram {
     /// At most a page.
     fn store<const N: usize>(&mut self, at: u32, bytes: &[u8; N]);
     fn store_some(&mut self, at: u32, bytes: &[u8]);
+    /// Up to 64 of them.
+    #[inline(always)]
+    fn store_floats(&mut self, at: u32, floats: &[f32]) {
+        let mut bytes = [0; 256];
+        for (b, f) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(floats) {
+            *b = f.to_le_bytes();
+        }
+        self.store_some(at, &bytes[..4 * floats.len()]);
+    }
 }
 
 impl Ram for Board {
@@ -55,6 +64,10 @@ impl Ram for Board {
     #[inline(always)]
     fn store_some(&mut self, at: u32, bytes: &[u8]) {
         self.put(at & PHYS, bytes);
+    }
+    #[inline(always)]
+    fn store_floats(&mut self, at: u32, floats: &[f32]) {
+        self.put_floats(at & PHYS, floats);
     }
 }
 
@@ -1209,19 +1222,10 @@ fn read_band<const TOP: bool>(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done>
             s.put(0x44 + 4 * c, old[c]);
         }
     }
-    let mut out = [[0u8; FRAMES * 8]; 2];
-    for c in 0..channels {
-        for (o, y) in out[c].chunks_exact_mut(4).zip(&y[c]) {
-            o.copy_from_slice(&y.to_le_bytes());
-        }
-    }
-    if done == 0 {
-        return None;
-    }
     s.store(ram);
     ram.store(cpu.r[8].wrapping_add(0xa), &step.to_le_bytes());
     for c in 0..channels {
-        ram.store_some(cpu.r[11].wrapping_add(RIGHT * c as u32), &out[c][..8 * done]);
+        ram.store_floats(cpu.r[11].wrapping_add(RIGHT * c as u32), &y[c][..2 * done]);
     }
     cpu.r[10] = cpu.r[10].wrapping_add(every.wrapping_mul(done as u32));
     cpu.r[11] = cpu.r[11].wrapping_add(8 * done as u32);

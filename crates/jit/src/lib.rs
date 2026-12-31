@@ -108,6 +108,19 @@ pub trait JitHost {
     fn resumes(&self) -> bool {
         false
     }
+
+    /// A run came to a stop at `cpu.pc` and would go on otherwise: do the CPU's work from there, if the host has
+    /// a way of its own to. Returns the steps, and as many cycles, that it counts for, `cpu.retired` being up to
+    /// date. The run goes on at the new PC.
+    fn take_over(&mut self, cpu: &mut Cpu) -> Option<u64> {
+        let _ = cpu;
+        None
+    }
+
+    /// [`JitHost::advance`] over a time in which several events may fall.
+    fn advance_far(&mut self, from: u64, to: u64) {
+        self.advance(from, to);
+    }
     /// The devices are at `now`, the end of the last step of the run. The run's new budget when the
     /// dispatcher would enter compiled code at once: the CPU is awake, takes no interrupt, no code was
     /// written, and `now` is before the next event.

@@ -1670,6 +1670,11 @@ struct ResumingHost {
     /// Cycle the devices are at.
     synced: u64,
     resumed: u64,
+    /// The host does the step at stops itself ([`JitHost::take_over`]), so often so far.
+    takes: bool,
+    taken: u64,
+    /// The cycles of those steps beyond the one that each counts for.
+    beyond: u64,
 }
 
 impl JitHost for ResumingHost {
@@ -1693,13 +1698,21 @@ impl JitHost for ResumingHost {
         self.resumed += 1;
         Some(Resume { limit: now + 1 + self.rng.below(300), irq: 0 })
     }
+    fn take_over(&mut self, cpu: &mut Cpu) -> Option<u64> {
+        if !self.takes || self.rng.below(4) == 0 {
+            return None;
+        }
+        self.beyond += u64::from(cpu.step(&mut self.bus)) - 1;
+        self.taken += 1;
+        Some(1)
+    }
 }
 
 /// Runs that go on in place, over the structured random programs: every run must end with the
 /// interpreter's state after the same number of steps and cycles, within its step limit.
 #[test]
 fn resumed_runs_match_interpreter() {
-    let mut resumed = 0;
+    let (mut resumed, mut taken) = (0, 0);
     for seed in 1..=100u64 {
         let mut rng = Rng(seed.wrapping_mul(0xA24B_AED4_963E_E407) | 1);
         let mut code = random_cfg(&mut rng);
@@ -1725,9 +1738,15 @@ fn resumed_runs_match_interpreter() {
         let program = [(CFG_BASE, code)];
         let (mut cpu_i, mut bus_i) = start_state(&program, &setup);
         let (mut cpu, bus) = start_state(&program, &setup);
-        let mut host = ResumingHost { bus, rng, synced: 0, resumed: 0 };
+        let takes = seed % 4 < 2;
+        let mut host = ResumingHost { bus, rng, synced: 0, resumed: 0, takes, taken: 0, beyond: 0 };
         let mut jit = Jit::with_backend(Backend::Hand).expect("JIT");
         jit.set_block_timing(true);
+        if takes {
+            let len = program[0].1.len() as u32;
+            let stops: Vec<u32> = (0..6).map(|_| CFG_BASE + 2 * host.rng.below(u64::from(len)) as u32).collect();
+            jit.set_extra_stops(&stops);
+        }
         jit.set_region_hot(if seed % 2 == 0 { TEST_REGION_HOT } else { 0 });
         let (mut total, mut interp) = (Totals { cycles: 0, steps: 0 }, Totals { cycles: 0, steps: 0 });
         while total.steps < 4000 {
@@ -1756,13 +1775,16 @@ fn resumed_runs_match_interpreter() {
                 interp.steps += 1;
             }
             let at = format!("seed {seed}, step {}", total.steps);
-            assert_eq!(interp, total, "{at}: cycles and steps differ");
+            let real = Totals { cycles: total.cycles + host.beyond, steps: total.steps };
+            assert_eq!(interp, real, "{at}: cycles and steps differ");
             assert_eq!(format!("{cpu_i:?}"), format!("{cpu:?}"), "{at}: CPU state differs");
             assert!(bus_i.mem == host.bus.mem, "{at}: RAM differs");
         }
         resumed += host.resumed;
+        taken += host.taken;
     }
     assert!(resumed > 2000, "{resumed} runs went on");
+    assert!(taken > 1000, "the host took over {taken} times");
 }
 
 /// Budgets at every point: the same structured programs with step limits from 1 to 200 (every

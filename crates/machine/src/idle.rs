@@ -70,7 +70,9 @@
 //! (flash, say) is never kept. The skip itself is unchanged: the same event cap and the same count
 //! of whole iterations before it, so no event falls inside the window. A proof that does not
 //! apply, or leaves no whole iteration before the next event, falls back to executing and proving
-//! the iteration.
+//! the iteration. When only values that the iteration reads are others, as with a clock compared with a
+//! limit, a candidate is first replayed on a copy of the CPU ([`CachedProof::replay`]), which proves the same for
+//! much less.
 
 use std::collections::BTreeMap;
 
@@ -83,6 +85,9 @@ const SLOTS: usize = 256;
 
 /// Cached proofs retained per head slot (LRU, most recently matched first).
 const MAX_PROOFS_PER_SLOT: usize = 8;
+
+/// How many of a head's proofs are replayed, the last used first (see [`CachedProof::replay`]).
+const REPLAYS: usize = 2;
 
 /// Consecutive visits at the same loop head with changing registers before the JIT suppresses its
 /// automatic loop stop (active compute loop rather than an idle loop).
@@ -234,6 +239,8 @@ pub struct Stats {
     pub skipped_iterations: u64,
     /// Skips that reused a proof instead of executing one.
     pub cached: u64,
+    /// Proofs that held again after a replay.
+    pub replayed: u64,
     /// DSP frames run inside skips (quiet frames that did not end a skip).
     pub quiet_frames: u64,
 }
@@ -326,8 +333,18 @@ impl Detector {
     /// Take a cached proof for `cpu.pc` that applies to `(cpu, board)` right now, if any.
     pub fn take_matching_cached(&mut self, cpu: &Cpu, board: &Board) -> Option<Box<CachedProof>> {
         let i = (cpu.pc as usize >> 1) & (SLOTS - 1);
-        let pos = self.cached[i].iter().position(|c| c.applies(cpu, board))?;
+        let pos = self.cached[i].iter_mut().position(|c| c.applies(cpu, board))?;
         Some(self.cached[i].remove(pos))
+    }
+
+    /// Take a cached proof for `cpu.pc` whose iteration would leave the machine as it is now, though it reads other
+    /// values than it did (a clock that it compares with a limit, say). Found by [`CachedProof::replay`]; the
+    /// proof is brought up to date.
+    pub fn take_replayed(&mut self, cpu: &Cpu, board: &Board) -> Option<Box<CachedProof>> {
+        let i = (cpu.pc as usize >> 1) & (SLOTS - 1);
+        let slot = &mut self.cached[i];
+        let pos = slot.iter_mut().take(REPLAYS).position(|c| c.replay(cpu, board))?;
+        Some(slot.remove(pos))
     }
 
     /// If a cached proof for `head` already matches the exact execution shape (`pcs`, `ends`,
@@ -728,6 +745,8 @@ pub struct CachedProof {
     code_bytes: Vec<(u32, Vec<u8>)>,
     /// `Board::code_gen()` when this proof was built.
     code_gen: u64,
+    /// Whether every instruction lies on a page marked as code, so that `code_gen` tells whether one changed.
+    marked: bool,
 }
 
 impl CachedProof {
@@ -800,6 +819,7 @@ impl CachedProof {
                 sq: !uses.pref,
             }
         };
+        let marked = pcs.iter().all(|&pc| [pc, pc.wrapping_add(2)].iter().all(|&a| board.is_code_page_marked(crate::board::phys(a))));
         Some(Self {
             head: start.pc,
             start,
@@ -815,6 +835,7 @@ impl CachedProof {
             data_bytes,
             code_bytes,
             code_gen,
+            marked,
         })
     }
 
@@ -823,12 +844,60 @@ impl CachedProof {
     /// [`CachedProof::may`] and the module docs), and every kept byte equals the RAM. (The
     /// interrupt check is the machine's.)
     #[must_use]
-    pub fn applies(&self, cpu: &Cpu, board: &Board) -> bool {
-        cpu.pc == self.head
-            && cpu.same_state_except(&self.start, self.may)
-            && self.data_bytes.iter().all(|(lo, copy)| board.ram_slice(*lo, copy.len()) == Some(copy.as_slice()))
-            && (board.code_gen() == self.code_gen
-                || self.code_bytes.iter().all(|(lo, copy)| board.ram_slice(*lo, copy.len()) == Some(copy.as_slice())))
+    pub fn applies(&mut self, cpu: &Cpu, board: &Board) -> bool {
+        if cpu.pc != self.head || !cpu.same_state_except(&self.start, self.may) {
+            return false;
+        }
+        let other = |(lo, copy): &(u32, Vec<u8>)| board.ram_slice(*lo, copy.len()) != Some(copy.as_slice());
+        if let Some(i) = self.data_bytes.iter().position(other) {
+            // Most likely the same bytes differ the next time.
+            self.data_bytes.swap(0, i);
+            return false;
+        }
+        board.code_gen() == self.code_gen
+            || self.code_bytes.iter().all(|(lo, copy)| board.ram_slice(*lo, copy.len()) == Some(copy.as_slice()))
+    }
+
+    /// Whether the iteration, run from the machine now, takes the same steps and leaves everything as it is.
+    /// Runs it on a copy of the CPU, with its stores kept beside the RAM: the conditions are those of an observed
+    /// iteration (see the module docs), and every access lies in the footprint. When it holds, the proof becomes that of this iteration.
+    fn replay(&mut self, cpu: &Cpu, board: &Board) -> bool {
+        if cpu.pc != self.head
+            || self.may == MayDiffer::NOTHING
+            || !self.marked
+            || board.code_gen() != self.code_gen
+            || cpu.is_sleeping()
+        {
+            return false;
+        }
+        let mut c = cpu.clone();
+        let mut bus = Replay { board, fp: &self.fp, stored: [(0, 0, 0); REPLAY_WORDS], len: 0, failed: false };
+        let mut end = 0;
+        for (&pc, &at) in self.pcs.iter().zip(&self.ends) {
+            if c.pc != pc {
+                return false;
+            }
+            let r = c.step_at(&mut bus, pc);
+            end += u64::from(r.cycles);
+            if r.ended_block || bus.failed || end != at {
+                return false;
+            }
+        }
+        if c.store_ops() != cpu.store_ops()
+            || c.ccn_reads() != cpu.ccn_reads()
+            || c.exceptions() != cpu.exceptions()
+            || c.retired.wrapping_sub(cpu.retired) != self.instructions
+            || !bus.stored[..bus.len].iter().all(|&(_, now, before)| now == before)
+            || !c.same_architectural_state(cpu)
+        {
+            return false;
+        }
+        for (lo, copy) in &mut self.data_bytes {
+            let Some(now) = board.ram_slice(*lo, copy.len()) else { return false };
+            copy.copy_from_slice(now);
+        }
+        self.start.clone_from(cpu);
+        true
     }
 
     /// After a reuse that skipped at least one whole iteration: set the registers the iteration
@@ -840,6 +909,97 @@ impl CachedProof {
                 cpu.r[i] = self.start.r[i];
             }
         }
+    }
+}
+
+/// Most words of RAM that an iteration may store into to be replayed.
+const REPLAY_WORDS: usize = 16;
+
+/// The bus of [`CachedProof::replay`]: the RAM within the footprint, and what was stored since.
+struct Replay<'a> {
+    board: &'a Board,
+    fp: &'a Footprint,
+    /// Address, value now and value before of each word stored into, the first `len`.
+    stored: [(u32, u32, u32); REPLAY_WORDS],
+    len: usize,
+    failed: bool,
+}
+
+impl Replay<'_> {
+    #[inline]
+    fn get<const N: usize>(&mut self, addr: u32, write: bool) -> [u8; N] {
+        let lo = crate::board::phys(addr);
+        if self.fp.contains(lo, lo.wrapping_add(N as u32), write)
+            && let Some(bytes) = self.board.ram_slice(lo, N).and_then(<[u8]>::first_chunk)
+        {
+            if let Some(&(_, now, _)) = self.stored[..self.len].iter().find(|s| s.0 == lo & !3) {
+                let at = (lo & 3) as usize;
+                // Aligned, as the CPU's accesses are.
+                if let Some(bytes) = now.to_le_bytes().get(at..at + N).and_then(<[u8]>::first_chunk) {
+                    return *bytes;
+                }
+                self.failed = true;
+            }
+            return *bytes;
+        }
+        self.failed = true;
+        [0; N]
+    }
+
+    #[inline]
+    fn put<const N: usize>(&mut self, addr: u32, bytes: [u8; N]) {
+        if self.get(addr, true) == bytes {
+            return;
+        }
+        let lo = crate::board::phys(addr);
+        let (word, at) = (lo & !3, (lo & 3) as usize);
+        let i = self.stored[..self.len].iter().position(|s| s.0 == word).unwrap_or(self.len);
+        if i == self.len {
+            let before = self.board.ram_slice(word, 4).and_then(<[u8]>::first_chunk).map(|b| u32::from_le_bytes(*b));
+            let (Some(before), true) = (before, i < REPLAY_WORDS) else {
+                self.failed = true;
+                return;
+            };
+            self.stored[i] = (word, before, before);
+            self.len += 1;
+        }
+        let mut now = self.stored[i].1.to_le_bytes();
+        match now.get_mut(at..at + N) {
+            Some(to) => to.copy_from_slice(&bytes),
+            None => self.failed = true,
+        }
+        self.stored[i].1 = u32::from_le_bytes(now);
+    }
+}
+
+impl sh4::Bus for Replay<'_> {
+    fn fetch(&mut self, addr: u32) -> u16 {
+        // The proof's own code: its pages are unchanged, and the iteration does not store into it.
+        self.board.ram16(addr).unwrap_or_else(|| {
+            self.failed = true;
+            0
+        })
+    }
+    fn read8(&mut self, addr: u32) -> u8 {
+        u8::from_le_bytes(self.get(addr, false))
+    }
+    fn read16(&mut self, addr: u32) -> u16 {
+        u16::from_le_bytes(self.get(addr, false))
+    }
+    fn read32(&mut self, addr: u32) -> u32 {
+        u32::from_le_bytes(self.get(addr, false))
+    }
+    fn write8(&mut self, addr: u32, value: u8) {
+        self.put(addr, value.to_le_bytes());
+    }
+    fn write16(&mut self, addr: u32, value: u16) {
+        self.put(addr, value.to_le_bytes());
+    }
+    fn write32(&mut self, addr: u32, value: u32) {
+        self.put(addr, value.to_le_bytes());
+    }
+    fn pending_interrupt(&mut self) -> Option<(u8, u32)> {
+        None
     }
 }
 
@@ -1126,14 +1286,14 @@ mod tests {
         let slot = HEAD + 8;
         assert!(proof.fp.touches(slot, slot + 2), "the slot of `bra` is fetched");
         assert!(!proof.fp.touches(slot + 2, slot + 4), "nothing after the slot");
-        let (mut board, cpu, proof) = loop_proof(&wait_loop(), (0, 0));
+        let (mut board, cpu, mut proof) = loop_proof(&wait_loop(), (0, 0));
         sh4::Bus::write16(&mut board, slot, 0x0018); // sett in the slot
         assert!(!proof.applies(&cpu, &board), "a changed slot instruction must be seen");
     }
 
     #[test]
     fn registers_the_iteration_overwrites_may_differ() {
-        let (board, cpu, proof) = loop_proof(&wait_loop(), (0, 0));
+        let (board, cpu, mut proof) = loop_proof(&wait_loop(), (0, 0));
         assert_eq!(proof.live_in, (1 << 4) | (1 << 5), "r4 and r5 are read before any write");
         assert_eq!(proof.written, (1 << 0) | (1 << 6));
         let mut other = cpu.clone();
@@ -1152,7 +1312,7 @@ mod tests {
 
     #[test]
     fn fpu_and_exception_registers_may_differ_only_when_unused() {
-        let (board, cpu, proof) = loop_proof(&wait_loop(), (0, 0));
+        let (board, cpu, mut proof) = loop_proof(&wait_loop(), (0, 0));
         let mut other = cpu.clone();
         other.fpul = 7;
         other.fr[1][2] = 9;
@@ -1174,12 +1334,12 @@ mod tests {
         assert!(!proof.applies(&sr, &board), "SR is always compared");
 
         // lds r1,fpul in the loop: the FPU state is compared.
-        let (board, cpu, proof) = loop_proof(&[0x415A, 0x6042, bra_back(2), 0x0009], (0, 0));
+        let (board, cpu, mut proof) = loop_proof(&[0x415A, 0x6042, bra_back(2), 0x0009], (0, 0));
         let mut other = cpu.clone();
         other.fpul = 7;
         assert!(!proof.applies(&other, &board), "an iteration with an FPU instruction");
         // stc spc,r1 in the loop: SPC and the others are compared.
-        let (board, cpu, proof) = loop_proof(&[0x0142, 0x6042, bra_back(2), 0x0009], (0, 0));
+        let (board, cpu, mut proof) = loop_proof(&[0x0142, 0x6042, bra_back(2), 0x0009], (0, 0));
         let mut other = cpu.clone();
         other.spc = 0x0C00_3000;
         assert!(!proof.applies(&other, &board), "an iteration that reads SPC");
@@ -1187,7 +1347,7 @@ mod tests {
         other.ccn.intevt = 0x400;
         assert!(!proof.applies(&other, &board), "the CCN event registers too");
         // A CCN load during the iteration: INTEVT and the others are compared.
-        let (board, cpu, proof) = loop_proof(&wait_loop(), (1, 0));
+        let (board, cpu, mut proof) = loop_proof(&wait_loop(), (1, 0));
         let mut other = cpu.clone();
         other.ccn.intevt = 0x400;
         assert!(!proof.applies(&other, &board), "an iteration that loads a CCN register");
@@ -1199,7 +1359,7 @@ mod tests {
     #[test]
     fn strict_iterations_need_the_full_comparison() {
         // ldc r1,sr in the loop.
-        let (board, cpu, proof) = loop_proof(&[0x410E, 0x6042, bra_back(2), 0x0009], (0, 0));
+        let (board, cpu, mut proof) = loop_proof(&[0x410E, 0x6042, bra_back(2), 0x0009], (0, 0));
         assert!(proof.applies(&cpu, &board));
         for change in [|c: &mut Cpu| c.r[7] = 3, |c: &mut Cpu| c.r[0] = 3, |c: &mut Cpu| c.fpul = 3] {
             let mut other = cpu.clone();
@@ -1208,7 +1368,7 @@ mod tests {
         }
         assert_eq!(proof.written, 0, "nothing is restored after a strict reuse");
         // An exception during the iteration.
-        let (board, cpu, proof) = loop_proof(&wait_loop(), (0, 1));
+        let (board, cpu, mut proof) = loop_proof(&wait_loop(), (0, 1));
         assert!(proof.applies(&cpu, &board));
         let mut other = cpu.clone();
         other.r[7] = 3;
@@ -1221,29 +1381,29 @@ mod tests {
         let pcs = vec![HEAD, HEAD + 2, HEAD + 4, HEAD + 6];
         let obs = Observation { log: vec![access(true, Region::Sdram, HEAD)], ..Observation::default() };
         let fp = Footprint::of(&obs, &pcs, &board2);
-        let proof = CachedProof::build(cpu.clone(), pcs, vec![1, 2, 3, 5], (4, 5, 5), fp, &board2, (0, 0)).expect("RAM");
+        let mut proof = CachedProof::build(cpu.clone(), pcs, vec![1, 2, 3, 5], (4, 5, 5), fp, &board2, (0, 0)).expect("RAM");
         assert!(!proof.applies(&other, &board2), "an iteration that stores into its code");
     }
 
     #[test]
     fn cached_proof_applies_to_equal_state_and_bytes() {
-        let (board, cpu, proof) = proof_fixture();
+        let (board, cpu, mut proof) = proof_fixture();
         assert!(proof.applies(&cpu, &board));
     }
 
     #[test]
     fn cached_proof_is_rejected_when_a_byte_differs() {
-        let (mut board, cpu, proof) = proof_fixture();
+        let (mut board, cpu, mut proof) = proof_fixture();
         sh4::Bus::write8(&mut board, 0x0C00_2003, 0x45);
         assert!(!proof.applies(&cpu, &board), "a loaded byte changed");
-        let (mut board, cpu, proof) = proof_fixture();
+        let (mut board, cpu, mut proof) = proof_fixture();
         sh4::Bus::write8(&mut board, 0x0C00_1001, 0x45);
         assert!(!proof.applies(&cpu, &board), "a fetched byte changed");
     }
 
     #[test]
     fn cached_proof_is_rejected_when_the_cpu_state_differs() {
-        let (board, mut cpu, proof) = proof_fixture();
+        let (board, mut cpu, mut proof) = proof_fixture();
         cpu.r[3] = 1;
         assert!(!proof.applies(&cpu, &board));
     }
@@ -1268,5 +1428,67 @@ mod tests {
         assert!(det.take_cached(0x0C00_1000).is_none(), "taken out");
         det.keep(got);
         assert!(det.take_cached(0x0C00_1000).is_some());
+    }
+
+    /// A loop that compares a clock (at `r4`) with a limit (`r5`) and counts on its stack, its proof, and the RAM
+    /// word the counter is in. `marked`: its page is marked as code.
+    fn clock_loop(marked: bool) -> (Board, Cpu, CachedProof) {
+        // mov.l @r4,r0; cmp/hs r0,r5; mov #0,r1; mov.l r1,@r15; mov #1,r1; mov.l r1,@r15; bra; nop
+        let code = [0x6042, 0x3502, 0xE100, 0x2F12, 0xE101, 0x2F12, bra_back(6), 0x0009];
+        let mut board = Board::new(vec![0; 0x20000], crate::Model::VSynthXt, None);
+        for (i, &op) in code.iter().enumerate() {
+            sh4::Bus::write16(&mut board, HEAD + 2 * i as u32, op);
+        }
+        sh4::Bus::write32(&mut board, 0x0C00_2000, 100);
+        sh4::Bus::write32(&mut board, 0x0C00_3000, 1);
+        if marked {
+            sh4::Bus::mark_code_page(&mut board, HEAD);
+        }
+        let mut cpu = Cpu::new();
+        (cpu.pc, cpu.r[0], cpu.r[1], cpu.r[4], cpu.r[5], cpu.r[15]) = (HEAD, 100, 1, 0x0C00_2000, 1000, 0x0C00_3000);
+        // Once round, for a state that the loop leaves.
+        cpu.run(&mut board, 7);
+        assert_eq!(cpu.pc, HEAD);
+        let pcs: Vec<u32> = (0..7).map(|i| HEAD + 2 * i).collect();
+        let log = vec![access(false, Region::Sdram, 0x0C00_2000), access(true, Region::Sdram, 0x0C00_3000)];
+        let fp = Footprint::of(&Observation { log, ..Observation::default() }, &pcs, &board);
+        let proof =
+            CachedProof::build(cpu.clone(), pcs, vec![1, 2, 3, 4, 5, 6, 8], (7, 8, 8), fp, &board, (0, 0)).expect("RAM");
+        (board, cpu, proof)
+    }
+
+    #[test]
+    fn a_replay_proves_the_loop_again_when_only_the_clock_moved() {
+        let (mut board, mut cpu, mut proof) = clock_loop(true);
+        sh4::Bus::write32(&mut board, 0x0C00_2000, 200);
+        assert!(!proof.applies(&cpu, &board), "the clock is another");
+        assert!(!proof.replay(&cpu, &board), "the first iteration loads the new clock into r0");
+        cpu.r[0] = 200;
+        assert!(proof.replay(&cpu, &board));
+        assert!(proof.applies(&cpu, &board), "the proof is that of the new clock now");
+        assert_eq!(sh4::Bus::read32(&mut board, 0x0C00_3000), 1, "nothing was stored");
+        sh4::Bus::write32(&mut board, 0x0C00_2000, 2000);
+        cpu.r[0] = 2000;
+        assert!(!proof.replay(&cpu, &board), "past the limit T changes");
+    }
+
+    #[test]
+    fn a_replay_is_refused_when_the_iteration_would_change_something() {
+        let (mut board, cpu, mut proof) = clock_loop(true);
+        sh4::Bus::write32(&mut board, 0x0C00_3000, 7);
+        assert!(!proof.replay(&cpu, &board), "the counter's word would become 1");
+        let (board, mut cpu, mut proof) = clock_loop(true);
+        assert!(proof.replay(&cpu, &board));
+        cpu.r[15] += 0x100;
+        assert!(!proof.replay(&cpu, &board), "an access outside the footprint");
+    }
+
+    #[test]
+    fn a_replay_needs_the_code_that_was_proven() {
+        let (board, cpu, mut proof) = clock_loop(false);
+        assert!(!proof.replay(&cpu, &board), "changes of a page without a mark are not seen");
+        let (mut board, cpu, mut proof) = clock_loop(true);
+        sh4::Bus::write16(&mut board, HEAD + 14, 0xE700); // mov #0,r7 in the slot
+        assert!(!proof.replay(&cpu, &board), "the code changed");
     }
 }

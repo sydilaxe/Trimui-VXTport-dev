@@ -405,17 +405,19 @@ impl Board {
         }
     }
 
-    #[inline(never)]
+    #[inline]
     fn code_page_written(&mut self, phys: u32) {
         let page = phys >> 12;
-        if let Some(word) = self.code_pages.get_mut((page >> 6) as usize) {
-            let bit = 1u64 << (page & 63);
-            if *word & bit != 0 {
-                *word &= !bit;
-                self.dirty_code.push(page << 12);
-                self.code_gen = self.code_gen.wrapping_add(1);
-            }
+        if self.code_pages.get((page >> 6) as usize).is_some_and(|word| word >> (page & 63) & 1 != 0) {
+            self.code_page_dirty(page);
         }
+    }
+
+    #[cold]
+    fn code_page_dirty(&mut self, page: u32) {
+        self.code_pages[(page >> 6) as usize] &= !(1u64 << (page & 63));
+        self.dirty_code.push(page << 12);
+        self.code_gen = self.code_gen.wrapping_add(1);
     }
 
     /// Raise the IRL sources whose schedule falls in `(prev, now]`, in CPU cycles. A single
@@ -1151,16 +1153,39 @@ impl Board {
     /// Copy `bytes` to RAM at physical address `addr`, as the CPU's stores would. Nothing happens if they do not
     /// all fit in one bank.
     pub(crate) fn put(&mut self, addr: u32, bytes: &[u8]) {
-        if bytes.is_empty() || self.ram_slice(addr, bytes.len()).is_none() {
-            return;
+        if let Some(to) = self.ram_slice_mut(addr, bytes.len()) {
+            to.copy_from_slice(bytes);
+            self.ram_range_written(addr, bytes.len());
         }
+    }
+
+    /// [`Board::put`] for floats, each with its lowest byte first.
+    #[inline]
+    pub(crate) fn put_floats(&mut self, addr: u32, floats: &[f32]) {
+        if let Some(to) = self.ram_slice_mut(addr, 4 * floats.len()) {
+            for (to, f) in to.as_chunks_mut::<4>().0.iter_mut().zip(floats) {
+                *to = f.to_le_bytes();
+            }
+            self.ram_range_written(addr, 4 * floats.len());
+        }
+    }
+
+    /// RAM to write into; [`Board::ram_range_written`] has to be told.
+    #[inline]
+    fn ram_slice_mut(&mut self, addr: u32, len: usize) -> Option<&mut [u8]> {
         if let Some(i) = Self::sdram_index(addr) {
-            self.sdram[i..i + bytes.len()].copy_from_slice(bytes);
-        } else if let Some(i) = self.xt_ram_index(addr) {
-            self.xt_ram[i..i + bytes.len()].copy_from_slice(bytes);
+            return self.sdram.get_mut(i..i.checked_add(len)?);
         }
-        for page in addr >> 12..=(addr + bytes.len() as u32 - 1) >> 12 {
-            self.ram_written(page << 12);
+        let i = self.xt_ram_index(addr)?;
+        self.xt_ram.get_mut(i..i.checked_add(len)?)
+    }
+
+    #[inline]
+    fn ram_range_written(&mut self, addr: u32, len: usize) {
+        if len > 0 {
+            for page in addr >> 12..=(addr + len as u32 - 1) >> 12 {
+                self.ram_written(page << 12);
+            }
         }
     }
 
@@ -1471,6 +1496,13 @@ impl sh4::Bus for Board {
             return ram_read(&self.xt_ram, i, 2) as u16;
         }
         self.read(addr, 2) as u16
+    }
+    #[inline]
+    fn ram16(&self, phys: u32) -> Option<u16> {
+        if let Some(i) = Self::sdram_index(phys) {
+            return Some(ram_read(&self.sdram, i, 2) as u16);
+        }
+        self.xt_ram_index(phys).map(|i| ram_read(&self.xt_ram, i, 2) as u16)
     }
     #[inline]
     fn read32(&mut self, addr: u32) -> u32 {

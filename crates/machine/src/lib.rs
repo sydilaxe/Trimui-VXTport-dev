@@ -338,12 +338,8 @@ impl Machine {
         self.board.step = self.steps + steps - 1;
         self.steps += steps;
         let end = self.cycles + cycles;
-        while self.cycles < end {
-            let now = self.cycles;
-            let cap = event_cap_cached(&mut self.board, self.panel_seen, u64::MAX, now).clamp(now + 1, end);
-            self.cycles = cap;
-            self.advance_devices(now, cap);
-        }
+        advance_far(&mut self.board, &mut self.panel_seen, self.cycles, end);
+        self.cycles = end;
     }
 
     /// The modulation of the voices, if it is on.
@@ -847,7 +843,7 @@ impl Machine {
         if self.steps >= self.step_limit {
             return;
         }
-        if self.try_cached(head) != CacheTry::Miss {
+        if self.try_cached(head) != CacheTry::Miss || self.try_replay(head) {
             return;
         }
         let start = self.cpu.clone();
@@ -954,6 +950,23 @@ impl Machine {
         }
         self.idle.keep(proof);
         if skipped { CacheTry::Skipped } else { CacheTry::MatchedNoSkip }
+    }
+
+    /// [`Machine::observe_and_skip`] without executing the iteration, when a cached proof holds again after a
+    /// replay (see [`idle::CachedProof`]). Returns whether it did, also when no whole iteration fits before the next
+    /// event.
+    fn try_replay(&mut self, head: u32) -> bool {
+        if self.interrupt_would_be_taken() {
+            return false;
+        }
+        let Some(proof) = self.idle.take_replayed(&self.cpu, &self.board) else {
+            return false;
+        };
+        self.skip_proven(&proof.pcs, &proof.ends, &proof.fp, (proof.n, proof.len, proof.instructions));
+        self.idle.accepted_at(head);
+        self.idle.stats.replayed += 1;
+        self.idle.keep(proof);
+        true
     }
 
     /// Whether the CPU would accept an interrupt before its next instruction: unmasked by BL and
@@ -1260,8 +1273,10 @@ impl Machine {
     /// block timing the end may lie past `cap`: the events in between (DSP frames included) are
     /// handled by that final device advance, late by at most one unit.
     fn exec_block(&mut self, id: BlockId, cap: u64, max_steps: u64) -> u64 {
-        let Self { cpu, board, jit, panel_seen, cycles, steps, stop_at, block_timing, .. } = self;
+        let Self { cpu, board, jit, panel_seen, cycles, steps, stop_at, block_timing, native, par_active, .. } = self;
         let jit = jit.as_deref_mut().expect("jit checked by run_unit");
+        // As in `unit`.
+        let native = native.as_mut().filter(|_| *par_active && *block_timing);
         let start_cycles = *cycles;
         let start = Start { cycles: start_cycles, steps: *steps };
         let chain = Chain {
@@ -1270,7 +1285,7 @@ impl Machine {
         };
         let outcome = {
             let mut host =
-                Host { board: &mut *board, panel_seen: &mut *panel_seen, stop_at: *stop_at, resumes: *block_timing };
+                Host { board: &mut *board, panel_seen: &mut *panel_seen, stop_at: *stop_at, resumes: *block_timing, native };
             jit.run(id, cpu, &mut host, start, chain)
         };
         // The interpreter leaves the board at the PC and step of the last step it ran.
@@ -1310,6 +1325,15 @@ fn advance_devices(board: &mut Board, panel_seen: &mut usize, prev: u64, now: u6
         return;
     }
     advance_slow(board, panel_seen, prev, now);
+}
+
+/// [`advance_devices`] from event to event, for a time in which several may fall.
+fn advance_far(board: &mut Board, panel_seen: &mut usize, mut from: u64, to: u64) {
+    while from < to {
+        let cap = event_cap_cached(board, *panel_seen, u64::MAX, from).clamp(from + 1, to);
+        advance_devices(board, panel_seen, from, cap);
+        from = cap;
+    }
 }
 
 /// Record that the devices lag up to `now`; the advance `prev..now` holds no event.
@@ -1565,6 +1589,8 @@ struct Host<'a> {
     stop_at: u64,
     /// Runs go on after device accesses and events (block timing).
     resumes: bool,
+    /// The host's own routines, while they may run.
+    native: Option<&'a mut native::Known>,
 }
 
 impl JitHost for Host<'_> {
@@ -1592,6 +1618,12 @@ impl JitHost for Host<'_> {
         }
         let limit = event_cap_cached(self.board, *self.panel_seen, self.stop_at, now);
         (now < limit).then_some(Resume { limit, irq })
+    }
+    fn take_over(&mut self, cpu: &mut Cpu) -> Option<u64> {
+        self.native.as_mut()?.run(cpu, self.board)
+    }
+    fn advance_far(&mut self, from: u64, to: u64) {
+        advance_far(self.board, self.panel_seen, from, to);
     }
     fn event_state(&self) -> Option<u64> {
         self.resumes.then_some(self.board.lazy.epoch)
