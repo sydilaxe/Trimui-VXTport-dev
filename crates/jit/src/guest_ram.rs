@@ -157,6 +157,19 @@ impl DerefMut for GuestRam {
     }
 }
 
+impl Clone for GuestRam {
+    /// A memory of its own with the same bytes.
+    fn clone(&self) -> Self {
+        Self::from_bytes(self)
+    }
+}
+
+impl From<Vec<u8>> for GuestRam {
+    fn from(bytes: Vec<u8>) -> Self {
+        Self::from_bytes(&bytes)
+    }
+}
+
 impl PartialEq for GuestRam {
     fn eq(&self, other: &Self) -> bool {
         **self == **other

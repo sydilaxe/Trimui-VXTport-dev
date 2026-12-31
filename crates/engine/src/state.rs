@@ -1752,7 +1752,7 @@ mod tests {
     fn a_preset_request_is_answered_at_once_while_a_capture_waits() {
         let (tx, rx) = mpsc::channel();
         let mut m = Machine::new(vec![0; 0x20000], machine::Model::VSynthXt, None);
-        m.board.xt_ram = synth_state::os_ram_selecting(5);
+        m.board.xt_ram = synth_state::os_ram_selecting(5).into();
         let mut card = CardSlot::new(None);
         let (spare, preset_spare, threads, parked) =
             (Mutex::new(None), Mutex::new(None), DeltaThreads::default(), Mutex::new(Vec::new()));
@@ -1944,7 +1944,7 @@ mod tests {
         for boost in [false, true] {
             let (tx, rx) = mpsc::channel();
             let mut m = Machine::new(vec![0; 0x20000], machine::Model::VSynthXt, None);
-            m.board.xt_ram = synth_state::os_ram_selecting(5);
+            m.board.xt_ram = synth_state::os_ram_selecting(5).into();
             let mut card = CardSlot::new(None);
             let (spare, preset_spare, threads, parked) =
                 (Mutex::new(None), Mutex::new(None), DeltaThreads::default(), Mutex::new(Vec::new()));
@@ -1960,7 +1960,7 @@ mod tests {
         // A capture already waiting for its pre-buffer is refused the same way.
         let (tx, rx) = mpsc::channel();
         let mut m = Machine::new(vec![0; 0x20000], machine::Model::VSynthXt, None);
-        m.board.xt_ram = synth_state::os_ram_selecting(5);
+        m.board.xt_ram = synth_state::os_ram_selecting(5).into();
         let mut card = CardSlot::new(None);
         let (spare, preset_spare, threads, parked) = (Mutex::new(None), Mutex::new(None), DeltaThreads::default(), Mutex::new(Vec::new()));
         let queue = StateQueue { card: None, rx: &rx, package: "pkg".into(), snap: Arc::from(Path::new("/nonexistent/base.snap")), spare: &spare, threads: &threads, parked: &parked, preset_spare: &preset_spare };
@@ -2013,7 +2013,7 @@ mod tests {
             let stop = Arc::clone(&stop);
             std::thread::spawn(move || {
                 let mut m = Machine::new(vec![0; 0x20000], machine::Model::VSynthXt, None);
-                m.board.xt_ram = xt_ram;
+                m.board.xt_ram = xt_ram.into();
                 let mut card = CardSlot::new(None);
                 let (spare, preset_spare, threads, parked) =
                     (Mutex::new(None), Mutex::new(None), DeltaThreads::default(), Mutex::new(Vec::new()));

@@ -218,6 +218,7 @@ pub(crate) fn run(
             target: config.options.target_fill_frames,
             preroll: config.options.preroll_frames,
             max_target: config.options.max_fill_frames.max(config.options.target_fill_frames),
+            max_grow: config.options.max_grow_frames,
         };
         let state_queue = StateQueue {
             rx: inputs.state,
@@ -658,7 +659,9 @@ fn prepare(m: &mut Machine, opts: &Options) -> Result<()> {
     if opts.jit {
         m.set_jit_async(opts.jit_async).map_err(|e| anyhow::anyhow!("the JIT compile thread: {e}"))?;
         m.set_block_timing(opts.jit_block_timing);
+        m.set_voice_helpers(opts.voice_helpers).map_err(|e| anyhow::anyhow!("the voice threads: {e}"))?;
     }
+    m.board.dsp.set_threaded(opts.dsp_thread).map_err(|e| anyhow::anyhow!("the effects thread: {e}"))?;
     m.board.dsp_enabled = true;
     m.board.dsp.set_native_background_compile(opts.jit_async);
     m.board.dsp.set_engine(opts.dsp_engine);
@@ -688,6 +691,7 @@ struct Ring {
     preroll: usize,
     /// Largest fill the margin may grow to after underruns.
     max_target: usize,
+    max_grow: usize,
 }
 
 /// An underrun grows the fill by what the audio side lacked, rounded up to a multiple of this.
@@ -758,6 +762,8 @@ struct FillControl {
     target: usize,
     /// Largest fill the ring can hold.
     max: usize,
+    /// The most underruns grow the target to (see `Options::max_grow_frames`).
+    max_grow: usize,
     /// Frames the audio side lacked since the last increase.
     shortfall: usize,
     /// Whether a state capture's pause is still being made up (see `Pause`).
@@ -789,6 +795,7 @@ impl FillControl {
             base,
             target: base,
             max,
+            max_grow: usize::MAX,
             shortfall: 0,
             paused: Pause::No,
             filled: true,
@@ -895,7 +902,7 @@ impl FillControl {
             if now.duration_since(self.last_grow) >= FILL_GROW_INTERVAL {
                 self.note_episode(now);
                 let by = (self.shortfall.div_ceil(FILL_GROW_STEP).max(1) * FILL_GROW_STEP).min(FILL_GROW_MAX);
-                self.target = (self.target + by).min(self.max);
+                self.target = (self.target + by).min(self.max).min(self.max_grow.max(self.target));
                 self.shortfall = 0;
                 self.filled = false;
                 self.last_grow = now;
@@ -1146,6 +1153,7 @@ fn play(
     // The fill the worker keeps. It grows after each underrun (the host is then short of frames
     // and a longer margin absorbs the next slow chunk) and shrinks back when the audio is quiet.
     let mut fill = FillControl::new(ring.target, ring.max_target, Instant::now());
+    fill.max_grow = ring.max_grow;
     let mut compiles = CompileWatch::new(Instant::now());
     // State requests waiting for a pre-buffer, and whether a capture paused the machine.
     let mut captures = state::Captures::default();
@@ -4380,7 +4388,7 @@ mod tests {
     #[test]
     fn pumping_a_clock_dt1_records_the_ring_write() {
         let mut m = Machine::new(vec![0; 0x20000], machine::Model::VSynthXt, None);
-        m.board.xt_ram = crate::synth_state::healthy_midi_ram();
+        m.board.xt_ram = crate::synth_state::healthy_midi_ram().into();
         let mut card = CardSync::new(CardMode::VSynth);
         let shared = Shared::new(0, 4096);
         card.outbox.push(crate::controllers::clock_source_message(false));
@@ -4540,7 +4548,7 @@ mod tests {
     #[test]
     fn an_at_read_trip_only_relinks_at_once() {
         let mut m = Machine::new(vec![0; 0x20000], machine::Model::VSynthXt, None);
-        m.board.xt_ram = hung_with_dt1();
+        m.board.xt_ram = hung_with_dt1().into();
         synth_state::set_midi_ring(&mut m.board.xt_ram, 3, true);
         let read = synth_state::midi_ring(&m.board.xt_ram).map(|r| r.read);
         let mut card = CardSync::new(CardMode::VSynth);
@@ -4568,7 +4576,7 @@ mod tests {
     #[test]
     fn an_at_read_trip_after_an_idle_spell_only_relinks() {
         let mut m = Machine::new(vec![0; 0x20000], machine::Model::VSynthXt, None);
-        m.board.xt_ram = hung_with_dt1();
+        m.board.xt_ram = hung_with_dt1().into();
         synth_state::set_midi_ring(&mut m.board.xt_ram, 4, false);
         let mut card = CardSync::new(CardMode::VSynth);
         card.clock_dt1_at = Some(0);
@@ -4602,7 +4610,7 @@ mod tests {
     #[test]
     fn the_clock_source_waits_for_the_recovery_after_a_relink() {
         let mut m = Machine::new(vec![0; 0x20000], machine::Model::VSynthXt, None);
-        m.board.xt_ram = hung_with_dt1();
+        m.board.xt_ram = hung_with_dt1().into();
         synth_state::set_midi_ring(&mut m.board.xt_ram, 0, true);
         let mut card = CardSync::new(CardMode::VSynth);
         card.clock_dt1_at = Some(0);
@@ -4630,7 +4638,7 @@ mod tests {
     #[test]
     fn a_drain_leaves_the_clock_source_to_the_recovery() {
         let mut m = Machine::new(vec![0; 0x20000], machine::Model::VSynthXt, None);
-        m.board.xt_ram = hung_with_dt1();
+        m.board.xt_ram = hung_with_dt1().into();
         synth_state::set_midi_ring(&mut m.board.xt_ram, 0, true);
         let mut card = CardSync::new(CardMode::VSynth);
         card.clock_dt1_at = Some(0);
@@ -4657,7 +4665,7 @@ mod tests {
     #[test]
     fn a_relink_undone_while_the_ring_is_held_is_relinked_up_to_three_times() {
         let mut m = Machine::new(vec![0; 0x20000], machine::Model::VSynthXt, None);
-        m.board.xt_ram = hung_with_dt1();
+        m.board.xt_ram = hung_with_dt1().into();
         synth_state::set_midi_ring(&mut m.board.xt_ram, 0, true);
         let mut card = CardSync::new(CardMode::VSynth);
         card.clock_dt1_at = Some(0);
@@ -4670,7 +4678,7 @@ mod tests {
         m.cycles = MIDI_STALL_CYCLES;
         guard.watch(&mut m, &mut card, &shared, false, true);
         let undo = |m: &mut Machine| {
-            m.board.xt_ram = hung_with_dt1();
+            m.board.xt_ram = hung_with_dt1().into();
             synth_state::set_midi_ring(&mut m.board.xt_ram, 0, true);
         };
         let first = MIDI_STALL_CYCLES + DRAIN_WAIT;
@@ -4697,7 +4705,7 @@ mod tests {
     #[test]
     fn a_trip_clears_the_notes_off_an_earlier_relink_owed() {
         let mut m = Machine::new(vec![0; 0x20000], machine::Model::VSynthXt, None);
-        m.board.xt_ram = hung_with_dt1();
+        m.board.xt_ram = hung_with_dt1().into();
         synth_state::set_midi_ring(&mut m.board.xt_ram, 1, true);
         let mut card = CardSync::new(CardMode::VSynth);
         card.clock_dt1_at = Some(0);
@@ -4728,7 +4736,7 @@ mod tests {
         queued: Vec<Vec<u8>>,
     ) -> (Machine, CardSync, Shared, MidiGuard) {
         let mut m = Machine::new(vec![0; 0x20000], machine::Model::VSynthXt, None);
-        m.board.xt_ram = ram;
+        m.board.xt_ram = ram.into();
         let mut card = CardSync::new(CardMode::VSynth);
         for msg in queued {
             card.outbox.push(msg);
@@ -4752,7 +4760,7 @@ mod tests {
     #[test]
     fn a_held_clock_sends_no_clock_source_from_settle_park_or_pump() {
         let mut m = Machine::new(vec![0; 0x20000], machine::Model::VSynthXt, None);
-        m.board.xt_ram = synth_state::midi_ram(&[synth_state::MIDI_RELAY_NODE_VA]);
+        m.board.xt_ram = synth_state::midi_ram(&[synth_state::MIDI_RELAY_NODE_VA]).into();
         let shared = Shared::new(0, 4096);
         let flows = FlowRunner::new();
         let mut card = CardSync::new(CardMode::VSynth);
@@ -4778,7 +4786,7 @@ mod tests {
     #[test]
     fn park_parks_the_clock_when_not_held() {
         let mut m = Machine::new(vec![0; 0x20000], machine::Model::VSynthXt, None);
-        m.board.xt_ram = synth_state::midi_ram(&[synth_state::MIDI_RELAY_NODE_VA]);
+        m.board.xt_ram = synth_state::midi_ram(&[synth_state::MIDI_RELAY_NODE_VA]).into();
         let shared = Shared::new(0, 4096);
 
         let mut card = CardSync::new(CardMode::VSynth);
@@ -4821,7 +4829,7 @@ mod tests {
         synth_state::put_dt1_at(&mut ram, 1, &crate::controllers::clock_source_message(true));
         synth_state::set_midi_ring_span(&mut ram, 1, 5);
         let mut m = Machine::new(vec![0; 0x20000], machine::Model::VSynthXt, None);
-        m.board.xt_ram = ram;
+        m.board.xt_ram = ram.into();
         let mut card = CardSync::new(CardMode::VSynth);
         card.clock_dt1_at = Some(0);
         card.clock_dt1_write = Some(synth_state::MIDI_RING_START_VA);
@@ -5013,7 +5021,7 @@ mod tests {
     #[test]
     fn a_clock_dt1_queued_during_the_drain_wait_is_never_pushed() {
         let mut m = Machine::new(vec![0; 0x20000], machine::Model::VSynthXt, None);
-        m.board.xt_ram = hung_pending_with_dt1();
+        m.board.xt_ram = hung_pending_with_dt1().into();
         let mut card = CardSync::new(CardMode::VSynth);
         card.clock_dt1_at = Some(0);
         card.clock_dt1_write = Some(synth_state::MIDI_RING_START_VA);
@@ -5042,7 +5050,7 @@ mod tests {
     #[test]
     fn a_relink_without_a_drain_sends_all_notes_off_once_the_ring_moves() {
         let mut m = Machine::new(vec![0; 0x20000], machine::Model::VSynthXt, None);
-        m.board.xt_ram = hung_with_dt1();
+        m.board.xt_ram = hung_with_dt1().into();
         synth_state::set_midi_ring(&mut m.board.xt_ram, 0, true);
         let mut card = CardSync::new(CardMode::VSynth);
         card.clock_dt1_at = Some(0);
@@ -5100,7 +5108,7 @@ mod tests {
     #[test]
     fn a_parked_flow_waits_for_the_guest_midi_ring_to_empty() {
         let mut m = Machine::new(vec![0; 0x20000], machine::Model::VSynthXt, None);
-        m.board.xt_ram = synth_state::midi_ram(&[synth_state::MIDI_RELAY_NODE_VA]);
+        m.board.xt_ram = synth_state::midi_ram(&[synth_state::MIDI_RELAY_NODE_VA]).into();
         let mut card = CardSync::new(CardMode::VSynth);
         let shared = Shared::new(0, 4096);
         let mut guard = MidiGuard { clock_sent: Some(true), ..MidiGuard::default() };
@@ -5124,7 +5132,7 @@ mod tests {
     #[test]
     fn a_flow_queued_on_the_relay_alone_right_after_an_unpark_is_parked() {
         let mut m = Machine::new(vec![0; 0x20000], machine::Model::VSynthXt, None);
-        m.board.xt_ram = synth_state::midi_ram(&[synth_state::MIDI_RELAY_NODE_VA]);
+        m.board.xt_ram = synth_state::midi_ram(&[synth_state::MIDI_RELAY_NODE_VA]).into();
         let mut card = CardSync::new(CardMode::VSynth);
         let shared = Shared::new(0, 4096);
         let mut guard = MidiGuard { clock_sent: Some(true), ..MidiGuard::default() };
@@ -5145,7 +5153,7 @@ mod tests {
         let mut card = CardSync::new(CardMode::VSynth);
         let mut guard = MidiGuard::default();
         let receiver_first = [synth_state::CLOCK_RX_NODE_VA, synth_state::MIDI_RELAY_NODE_VA];
-        m.board.xt_ram = synth_state::midi_ram(&receiver_first);
+        m.board.xt_ram = synth_state::midi_ram(&receiver_first).into();
         synth_state::set_midi_ring(&mut m.board.xt_ram, 3, true);
         guard.settle(&mut m, &mut card, &flows, &shared, false, true);
         assert!(!synth_state::midi_relay_head(&m.board.xt_ram), "entries queued: the head is left alone");

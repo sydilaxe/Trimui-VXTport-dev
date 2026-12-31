@@ -70,6 +70,9 @@ pub struct Options {
     /// Largest fill (stereo frames) the worker may grow to after underruns. Growth is not reported
     /// to the host as latency; the default latency is `target_fill_frames`.
     pub max_fill_frames: usize,
+    /// Largest fill underruns alone may grow it to, for a player who would rather hear a dropout
+    /// than play later and later. A state capture's pre-buffer may still use `max_fill_frames`.
+    pub max_grow_frames: usize,
     /// Executions a block needs before the JIT compiles it. The default, 1, compiles a block on
     /// first use (on the compile threads, with `jit_async`): an interpreted step costs far more
     /// than a compiled one. In exact timing compiled code stops exactly at the next device event,
@@ -88,6 +91,11 @@ pub struct Options {
     /// are never wrong, every instruction computes exactly, but the output is no longer the
     /// interpreter's bit for bit; exact timing (off) matches the interpreter bit for bit.
     pub jit_block_timing: bool,
+    /// Threads that render voices beside the worker (V-Synth XT only, see `machine::par_voice`). 0: none, and
+    /// the sound is that of one CPU bit for bit.
+    pub voice_helpers: usize,
+    /// Run the effects chip on a thread of its own. The sound comes 1.45 ms later (`machine::esp_thread`).
+    pub dsp_thread: bool,
     /// Keep compiled blocks in a code file in the cache directory (see `cache::code_cache_path`), so a
     /// later start installs them without compiling. Used with `jit_async`; the file is opened once, when
     /// the engine starts, and never during play.
@@ -108,10 +116,13 @@ impl Default for Options {
             worker_qos: true,
             warm_jit: true,
             max_fill_frames: 22_050,
+            max_grow_frames: usize::MAX,
             host_pull_frames: crate::shared::DEFAULT_HOST_PULL,
             jit_hot_after: 1,
             jit_async: true,
             jit_block_timing: true,
+            voice_helpers: 0,
+            dsp_thread: false,
             jit_code_cache: true,
         }
     }
