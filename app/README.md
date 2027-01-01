@@ -44,7 +44,8 @@ modulation, aftertouch, program changes and MIDI clock go to the synth too.
 
 ## The menu
 
-- **Import samples**: WAV and AIFF files from any folder: one, the marked ones or all.
+- **Import samples**: WAV and AIFF files from any folder: one, the marked ones or all. Mono ones leave more voices: a
+  stereo sample plays through OS code that is still emulated.
 - **Load a project**: a V-Synth project, the whole `Name.prj` folder with `Patch` and `Wave` in it. Copy it into
   `MUOS/application/VXTBrick/projects/`, or pick it from any other folder. It replaces all patches and samples in memory.
   Use the app's menu for this (tap MENU): the synth's own DISK screens see its inner disk and the CompactFlash image,
@@ -52,12 +53,12 @@ modulation, aftertouch, program changes and MIDI clock go to the synth too.
 - **CompactFlash**: insert a card image (`.img`), make a new one of 128 MB, or eject it. The files are in `cards/`. Changes
   are written back to the image, so keep a copy of an image of a real card.
 - **System**: V-Synth, VC-1 (D-50) or VC-2 (Vocal Designer). Each keeps its own memory.
-- **VC-2** needs a voice and held keys: plug in a USB interface with an input. The line below the picture shows how
-  loud the microphone arrives. *MIC: silent* means that the interface sends nothing on the pair chosen in the audio
-  settings (IN CH): on a mixer or recorder, send the microphone to its USB or main left/right channels.
+- **The audio input** is that of the USB audio interface, microphone or line alike. VC-2 listens to it, with keys held,
+  and so does a V-Synth patch whose oscillator is *EXT IN*. The line below the picture shows how loud it arrives. *INPUT:
+  silent* means that the interface sends nothing on the pair chosen in the audio settings (IN CH): on a mixer or recorder,
+  send the source to its USB or main left/right channels. VC-2 hears both sides as one, so either channel will do.
 - **Input level**: the gain of the audio input, as the XT's INPUT knob. *Auto* brings a voice up to level for VC-2 and
-  leaves the input as it is for the other systems.
-  VC-2 hears both sides of the input as one, so a microphone may be in either channel.
+  leaves the input as it is for the other systems: raise it by hand if *EXT IN* is too quiet.
 - **Latency**: how much sound is kept ready ahead, on top of the interface's own buffer. *Auto* keeps as little as the
   patch and your playing allow, 6 to 23 ms: more as soon as it gets close, less again after a while without trouble.
 - **Forget the synth's memory**: start from the system's fresh state.

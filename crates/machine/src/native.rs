@@ -127,7 +127,7 @@ const BANDS: [(u32, u32, u64); 3] = [
     (TAPS, 0x600, 0x59bb_9c54_9be5_6711),
 ];
 
-const ROUTINES: [Entry; 61] = [
+const ROUTINES: [Entry; 111] = [
     Entry { pc: 0x894f_5720, code: &[(0x894f_5720, 0x138, 0x3190_6dcb_1686_f5aa)] },
     Entry {
         pc: 0x8950_7520,
@@ -368,6 +368,104 @@ const ROUTINES: [Entry; 61] = [
         pc: 0x894a_f3a0,
         code: &[(0x894a_f3a0, 0x20, 0x77f5_5b15_2fd1_2326), (0x894a_f5d8, 0x4, 0x5746_b874_88b9_246f)],
     },
+    Entry {
+        pc: 0x8950_8c20,
+        code: &[(0x8950_8c20, 0x184, 0xa781_828a_8eab_7156)],
+    },
+    Entry {
+        pc: 0x8950_8db0,
+        code: &[(0x8950_8db0, 0x178, 0x4fd6_27d6_b36d_8f18)],
+    },
+    Entry {
+        pc: 0x8950_9030,
+        code: &[(0x8950_9030, 0x200, 0x8f66_0ab7_ea06_3b53)],
+    },
+    Entry {
+        pc: 0x8950_94c0,
+        code: &[(0x8950_94c0, 0x1b4, 0x3ea9_7864_e5c2_7037)],
+    },
+    Entry {
+        pc: 0x8950_8800,
+        code: &[(0x8950_8800, 0x15c, 0xfebe_9d5c_3125_72ce)],
+    },
+    Entry {
+        pc: 0x8950_8aa0,
+        code: &[(0x8950_8aa0, 0x17c, 0xae8f_43c3_dd49_f006)],
+    },
+    Entry {
+        pc: 0x8950_8f30,
+        code: &[(0x8950_8f30, 0xfc, 0x4e66_b634_dcf2_d637)],
+    },
+    Entry {
+        pc: 0x8950_9230,
+        code: &[(0x8950_9230, 0x124, 0x01b2_bb8e_38a9_c15e)],
+    },
+    Entry {
+        pc: 0x8950_9680,
+        code: &[(0x8950_9680, 0x100, 0x2fe6_ae3d_c47f_805b)],
+    },
+    Entry {
+        pc: 0x8950_8960,
+        code: &[(0x8950_8960, 0x140, 0x47de_58fa_be53_6435)],
+    },
+    Entry {
+        pc: 0x8950_9360,
+        code: &[(0x8950_9360, 0x158, 0x7fde_e118_8001_16d8)],
+    },
+    Entry {
+        pc: 0x8950_8670,
+        code: &[(0x8950_8670, 0x184, 0x2cc9_41af_7c71_2cd6)],
+    },
+    Entry {
+        pc: 0x8950_81f0,
+        code: &[(0x8950_81f0, 0x158, 0x142d_d735_5873_eea6)],
+    },
+    Entry {
+        pc: 0x8950_63f0,
+        code: &[(0x8950_63f0, 0x2d0, 0x315e_e630_8c2f_9dc1)],
+    },
+    Entry {
+        pc: 0x8950_9a1c,
+        code: &[(0x8950_9a1c, 0x9a, 0xd8a5_6916_ccbf_65e3)],
+    },
+    Entry {
+        pc: 0x8950_9d0c,
+        code: &[(0x8950_9d0c, 0x9e, 0x9098_bf9c_0b87_d438)],
+    },
+    Entry { pc: 0x894f_1a40, code: &[(0x894f_1a40, 0x56, 0x811b_7aa4_55dd_1b4d), (0x894f_1b78, 0x4, 0x4d25_477f_9dcd_c418)] },
+    Entry { pc: 0x8952_7a1c, code: &[(0x8952_7a1c, 0x5c, 0x0176_f183_ce97_f469)] },
+    Entry { pc: 0x8950_17e0, code: &[(0x8950_17e0, 0x58, 0x8337_d0be_5542_0407), (0x8950_1840, 0x4, 0x979b_c565_3cb7_780e)] },
+    Entry { pc: 0x8950_1300, code: &[(0x8950_1300, 0x1d0, 0x81fd_71a2_f2c9_682e)] },
+    Entry { pc: 0x8950_25e0, code: &[(0x8950_25e0, 0xa4, 0xfe18_1ee9_1a06_8b41)] },
+    Entry { pc: 0x894f_fa10, code: &[(0x894f_fa10, 0x43c, 0x3de1_6c8e_c209_d907)] },
+    Entry { pc: 0x8950_4a40, code: &[(0x8950_4a40, 0xae, 0xccd6_f4ad_b042_54c5), (0x8950_4bcc, 0x4, 0x4d25_497f_9dcd_c77e)] },
+    Entry { pc: 0x8950_3a34, code: &[(0x8950_3a34, 0x1e8, 0xe5a6_fec3_ac5d_ecea)] },
+    Entry { pc: 0x894f_7ac0, code: &[(0x894f_7ac0, 0x418, 0x7422_ea2c_908e_d855)] },
+    Entry { pc: 0x8950_7c3a, code: &[(0x8950_7c3a, 0xe4, 0x27c9_cf03_44c7_86bc), (0x8950_7d50, 0x134, 0xb462_e6cb_5c6e_620e), (0x8950_7e90, 0x124, 0x6fab_b7a0_8374_c59d)] },
+    Entry { pc: 0x8950_e868, code: &[(0x8950_e868, 0x12, 0x4a4b_9082_113a_29ec)] },
+    Entry { pc: 0x8950_e900, code: &[(0x8950_e900, 0x12, 0x73d5_8293_72fb_06a0)] },
+    Entry { pc: 0x894f_2884, code: &[(0x894f_2884, 0x14, 0xe455_653a_912b_b3d7)] },
+    Entry { pc: 0x8950_2740, code: &[(0x8950_2740, 0xac, 0x91a7_168a_2a6f_8e08)] },
+    Entry { pc: 0x8950_27f0, code: &[(0x8950_27f0, 0x50, 0xcaaf_0a9d_9013_e029)] },
+    Entry { pc: 0x8950_2840, code: &[(0x8950_2840, 0x50, 0xf1c5_eeba_f7c1_a689)] },
+    Entry { pc: 0x894f_cbe0, code: &[(0x894f_cbe0, 0x182, 0xee56_267d_266a_564e)] },
+    Entry { pc: 0x894f_a8d0, code: &[(0x894f_a8d0, 0x128, 0x6005_d165_c7c3_dc23)] },
+    Entry { pc: 0x8950_9980, code: &[(0x8950_9980, 0x80, 0x5093_41ac_674f_3531)] },
+    Entry { pc: 0x8950_9c70, code: &[(0x8950_9c70, 0x84, 0x2d36_4c45_c151_1de5)] },
+    Entry { pc: 0x8950_9ad6, code: &[(0x8950_9ad6, 0x18e, 0x0ec6_a505_fe6f_35ce)] },
+    Entry { pc: 0x8950_9dc4, code: &[(0x8950_9dc4, 0x18c, 0x788a_65f4_859f_1328)] },
+    Entry { pc: 0x8950_60e0, code: &[(0x8950_60e0, 0x30c, 0x05b4_e110_5187_2580), (0x8950_64d0, 0xc, 0xb896_3bfd_e9ec_fa08), (0x8950_6080, 0x46, 0x0e2a_771a_095b_e8d9)] },
+    Entry { pc: 0x8950_8540, code: &[(0x8950_8540, 0x10c, 0xf989_706d_4f2a_4cee), (0x8950_8650, 0x14, 0x66e7_7bd8_bff9_b29f)] },
+    Entry { pc: 0x894f_ef70, code: &[(0x894f_ef70, 0x3cc, 0x0d29_adb2_5995_806c)] },
+    Entry { pc: 0x894f_f340, code: &[(0x894f_f340, 0x6c4, 0xa22a_7389_2ced_1987), (0x894f_f000, 0x30, 0x689f_8b89_3366_6021)] },
+    Entry { pc: 0x8950_97d0, code: &[(0x8950_97d0, 0x64, 0x1cc1_b87f_6010_3cd9)] },
+    Entry { pc: 0x894f_1aa0, code: &[(0x894f_1aa0, 0x2e, 0xf459_f388_23bf_c9bf)] },
+    Entry { pc: 0x8950_2530, code: &[(0x8950_2530, 0x9e, 0x4df0_5e42_a747_c565)] },
+    Entry { pc: 0x8950_2690, code: &[(0x8950_2690, 0xa8, 0xcde0_bf2e_f9b1_3729)] },
+    Entry { pc: 0x894f_7f00, code: &[(0x894f_7f00, 0x550, 0xefa0_44bd_cb4d_f38a)] },
+    Entry { pc: 0x894f_8450, code: &[(0x894f_8450, 0x5dc, 0x2a80_2357_f98a_68ef)] },
+    Entry { pc: 0x894f_c570, code: &[(0x894f_c570, 0x264, 0x0ebb_a486_1ca6_6cd8)] },
+    Entry { pc: 0x894f_c7e0, code: &[(0x894f_c7e0, 0x3f8, 0x0cae_6582_9b7a_358c)] },
 ];
 
 /// The clock moves on by this share of the steps.
@@ -389,12 +487,12 @@ pub(crate) const PCS: [u32; ROUTINES.len()] = {
 
 /// Which of [`SLOTS`] is for `pc`. The factor is one that gives each of [`PCS`] its own.
 const fn slot(pc: u32) -> usize {
-    (pc.wrapping_mul(0x8530_34d9) >> 24) as usize
+    (pc.wrapping_mul(0xf865_e42b) >> 23) as usize
 }
 
 /// The numbers of the routines by [`slot`]; 255 for none.
-static SLOTS: [u8; 256] = {
-    let mut slots = [255; 256];
+static SLOTS: [u8; 512] = {
+    let mut slots = [255; 512];
     let mut i = 0;
     while i < PCS.len() {
         assert!(slots[slot(PCS[i])] == 255, "two places have one slot: choose another factor");
@@ -502,6 +600,56 @@ fn work(i: usize, cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
         58 => blocks(cpu, ram, 0x8952_fdb6),
         59 => blocks(cpu, ram, 0x8805_d6a2),
         60 => pause(cpu, ram),
+        61 => two_saws(cpu, ram),
+        62 => cut_ramps(cpu, ram),
+        63 => curves(cpu, ram),
+        64 => jumps(cpu, ram),
+        65 => slopes(cpu, ram),
+        66 => soft_pulse(cpu, ram),
+        67 => two_ramps::<false, false>(cpu, ram),
+        68 => two_ramps::<true, true>(cpu, ram),
+        69 => two_ramps::<true, false>(cpu, ram),
+        70 => two_bent_saws(cpu, ram),
+        71 => two_tops::<false>(cpu, ram),
+        72 => two_tops::<true>(cpu, ram),
+        73 => saw_and_triangle(cpu, ram),
+        74 => edge_saw(cpu, ram),
+        75 => sample_loop::<false>(cpu, ram),
+        76 => sample_loop::<true>(cpu, ram),
+        77 => hold_off(cpu, ram),
+        78 => ring_by_level(cpu, ram),
+        79 => loudness(cpu, ram),
+        80 => eight_poles(cpu, ram),
+        81 => two_poles::<HIGH_OUT>(cpu, ram),
+        82 => six_bands(cpu, ram),
+        83 => noise(cpu, ram),
+        84 => bent_filter(cpu, ram),
+        85 => two_stages(cpu, ram),
+        86 => moved_lines(cpu, ram),
+        87 => sample_times::<0x8950_e87a>(cpu, ram),
+        88 => sample_times::<0x8950_e912>(cpu, ram),
+        89 => silence(cpu, ram),
+        90 => two_poles::<PEAK_OUT>(cpu, ram),
+        91 => one_pole::<false>(cpu, ram),
+        92 => one_pole::<true>(cpu, ram),
+        93 => split(cpu, ram),
+        94 => faded_delay(cpu, ram),
+        95 => sample_once::<false>(cpu, ram),
+        96 => sample_once::<true>(cpu, ram),
+        97 => sample_swing::<false>(cpu, ram),
+        98 => sample_swing::<true>(cpu, ram),
+        99 => edge_square(cpu, ram),
+        100 => cut_triangle(cpu, ram),
+        101 => overdrive::<false>(cpu, ram),
+        102 => overdrive::<true>(cpu, ram),
+        103 => from_outside(cpu, ram),
+        104 => blend(cpu, ram),
+        105 => two_poles::<BAND_OUT>(cpu, ram),
+        106 => two_poles::<NOTCH_OUT>(cpu, ram),
+        107 => amplifier::<true>(cpu, ram),
+        108 => amplifier::<false>(cpu, ram),
+        109 => distortion::<false>(cpu, ram),
+        110 => distortion::<true>(cpu, ram),
         _ => None,
     }
 }
@@ -1492,6 +1640,8 @@ fn values<const TOP: bool, const C: usize, const W: usize>(
 fn read_band<const TOP: bool>(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
     let top = TOP;
     const FRAMES: usize = 16;
+    /// How often a piece that is not left is to be played.
+    const FOR_EVER: i32 = 0x7e00;
     let frames = cpu.r[12] as usize;
     if frames == 0 || frames > FRAMES {
         return None;
@@ -1499,7 +1649,8 @@ fn read_band<const TOP: bool>(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done>
     let head: [u8; 1] = ram.load(cpu.r[8])?;
     let stereo = head[0] & 0x40 != 0;
     let channels = if stereo { 2 } else { 1 };
-    let speed = Part::<4>::load(ram, cpu.r[8].wrapping_add(0x30))?.i(0);
+    let osc = Part::<0x38>::load(ram, cpu.r[8])?;
+    let (speed, last) = (osc.i(0x30), osc.i(0x1c));
     let mut s = Part::<0x4c>::load(ram, cpu.r[9])?;
     let level = s.f(0x40);
     let backwards = 0.0 > level;
@@ -1519,16 +1670,44 @@ fn read_band<const TOP: bool>(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done>
     let mut places = [0i32; 2 * FRAMES];
     let (mut low, mut high) = (i32::MAX, i32::MIN);
     let mut done = 0;
-    while done < frames {
+    // The frames after which a piece starts anew, and the level from then on if it is another.
+    let (mut anew, mut other) = (0u64, None);
+    while done < frames && other.is_none() {
         let time = times.i(every as usize * done);
         let half = speed >> 1;
         let sum = s.i(0x38).wrapping_add(if backwards { half.wrapping_neg() } else { half });
         let from = s.i(0x34);
-        let next = from.wrapping_add(shad(sum, -feed));
+        let mut next = from.wrapping_add(shad(sum, -feed));
         // The OS does the frames in which another piece comes, or the piece turns round.
-        let ends = if backwards { s.i(0x14) > time || s.i(0x28) > next } else { time >= s.i(0x18) || next >= s.i(0x2c) };
-        if ends {
-            break;
+        if backwards {
+            if s.i(0x14) > time || s.i(0x28) > next {
+                break;
+            }
+        } else {
+            // There may be none after this one: then it stays.
+            if time >= s.i(0x18) {
+                let Some(len) = ram.load(s.i(0x20).cast_unsigned()) else { break };
+                if last > s.i(0x18).wrapping_add(i32::from(i16::from_le_bytes(len))) {
+                    break;
+                }
+            }
+            let end = s.i(0x2c);
+            if next >= end {
+                let (start, rest) = (s.i(0x28), s.i(0x10));
+                let stays = if end > time && rest > 0 { rest == FOR_EVER } else { end >= last };
+                if osc.i(0x34) < 0 || !stays || start >= end || i64::from(next) - i64::from(end) > 1 << 20 {
+                    break;
+                }
+                next = next - end + start;
+                while next >= end {
+                    next = next + start - end;
+                }
+                let now: f32 = if osc.bytes[4] == 1 || end > last { 0.0 } else { 1.0 };
+                if now.to_bits() != level.to_bits() {
+                    other = Some(now);
+                }
+                anew += 1;
+            }
         }
         let from = if top { from } else { shad(from, -s.i(4)) };
         let to = from.wrapping_add(i32::from(step));
@@ -1559,6 +1738,9 @@ fn read_band<const TOP: bool>(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done>
             s.put(0x44 + 4 * c, old[c]);
         }
     }
+    if let Some(level) = other {
+        s.put(0x40, level);
+    }
     s.store(ram);
     ram.store(cpu.r[8].wrapping_add(0xa), &step.to_le_bytes());
     for c in 0..channels {
@@ -1567,7 +1749,7 @@ fn read_band<const TOP: bool>(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done>
     cpu.r[10] = cpu.r[10].wrapping_add(every.wrapping_mul(done as u32));
     cpu.r[11] = cpu.r[11].wrapping_add(8 * done as u32);
     cpu.r[12] -= done as u32;
-    let steps = if top { 85 } else { 155 } * done as u64;
+    let steps = if top { 85 } else { 155 } * done as u64 + 30 * anew;
     // The band is not at its end if a frame needs more; the loop goes on with that one.
     let pc = if top { 0x8950_e7c6 } else { 0x8950_eab8 };
     Some(Done { pc, steps })
@@ -2389,6 +2571,1804 @@ fn bent(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
     cpu.r[4] = cpu.r[4].wrapping_add(8 * count as u32);
     Some(Done { pc: 0x8950_84de, steps: 140 * count as u64 })
 }
+
+/// The part of an oscillator that the waves below need, from 0x70 on.
+type Wave = Part<0x100>;
+const WAVE: u32 = 0x70;
+
+/// What the waves come out as: times this.
+const FULL: f32 = 2_147_483_520.0;
+/// The share of the way that a level or a shape goes each frame, and what is left of a click each frame.
+const GLIDE: f32 = 0.03125;
+const STAY: f32 = 0.96875;
+const SLOWLY: f32 = 0.997_999_97;
+/// A phase for each Hz and frame.
+const HZ: f32 = 0.004_988_662;
+
+/// The part, if the output does not go over it.
+fn wave(cpu: &Cpu, ram: &mut impl Ram) -> Option<Wave> {
+    let s = Wave::load(ram, cpu.r[5].wrapping_add(WAVE))?;
+    ram.load_some(cpu.r[4], &mut [0; 8 * STEP])?;
+    (!overlap(cpu.r[4], 8 * STEP, s.at, 0x100)).then_some(s)
+}
+
+/// Ends a wave: what it leaves in its part, its output for both sides, and the frames at which it starts anew.
+fn played(cpu: &mut Cpu, ram: &mut impl Ram, s: &Wave, out: &[f32; 2 * STEP], ends: u32, steps: u64) -> Option<Done> {
+    s.store(ram);
+    ram.store_floats(cpu.r[4], out);
+    cpu.r[0] = ends;
+    Some(Done { pc: cpu.pr, steps: steps * STEP as u64 + 60 })
+}
+
+/// The waves of two halves, each made of pieces. `value` gives the wave at a phase and the half it is in; a round is
+/// over when both had their turn. `r4` the output, `r5` the oscillator, `r6` the frames at which it starts anew.
+#[inline(always)]
+fn halves<F: Fn(f32, f32) -> (f32, i32)>(
+    cpu: &mut Cpu,
+    ram: &mut impl Ram,
+    steps: u64,
+    shape: impl FnOnce(f32, f32, &Wave) -> F,
+) -> Option<Done> {
+    let mut s = wave(cpu, ram)?;
+    let [a, b] = [s.f(0xf0 - 0x70), s.f(0xf8 - 0x70)];
+    let value = shape(a, b, &s);
+    let step = s.f(0) * HZ;
+    let (level, mut now) = (s.f(0x10), s.f(0x14));
+    let (left, mut x, mut click) = (s.f(0xfc - 0x70), s.f(0x100 - 0x70), s.f(0x104 - 0x70));
+    let mut seen = s.i(0x108 - 0x70);
+    let (mut out, mut ends) = ([0f32; 2 * STEP], 0);
+    for (i, out) in out.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+        if cpu.r[6] >> i & 1 != 0 {
+            x = 0.0;
+        }
+        let (y, half) = value(x, click);
+        seen |= half;
+        *out = [y * now * FULL; 2];
+        now = fma(GLIDE, level - now, now);
+        if seen == 3 {
+            seen = 0;
+            ends |= 1 << i;
+        }
+        x += step;
+        if !(1.0 > x) {
+            x -= 1.0;
+        }
+        click *= left;
+    }
+    s.put(0x14, now);
+    s.put(0xf0 - 0x70, fma(GLIDE, s.f(0xec - 0x70) - a, a));
+    s.put(0xf8 - 0x70, fma(GLIDE, s.f(0xf4 - 0x70) - b, b));
+    s.put(0x100 - 0x70, x);
+    s.put(0x104 - 0x70, click);
+    s.set(0x108 - 0x70, seen);
+    played(cpu, ram, &s, &out, ends, steps)
+}
+
+/// A ramp up with a steep end in each half, the whole thing upside down for a shape above the middle.
+fn two_saws(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    halves(cpu, ram, 45, |a, b, _| {
+        let (mut b, mut sign) = (0.5 - b, 1.0);
+        if 0.0 > b {
+            b += 1.0;
+            sign = -1.0;
+        }
+        let low = a * b;
+        let high = a + b - low;
+        let k = [2.0 / (high - 1.0), 2.0 / (high - a), 2.0 / (low - a), 2.0 / low];
+        move |x, click| {
+            let (v, half) = if !(high > x) {
+                (k[0] * (x - 1.0), 2)
+            } else if !(a > x) {
+                (k[1] * (x - a), 2)
+            } else if !(low > x) {
+                (k[2] * (x - a), 1)
+            } else {
+                (k[3] * x, 1)
+            };
+            ((v - 1.0) * sign + click, half)
+        }
+    })
+}
+
+/// A ramp in each half that jumps up and down on its way.
+fn cut_ramps(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    halves(cpu, ram, 50, |a, b, _| {
+        let k = [2.0 / (a + -1.0), 2.0 / a];
+        let (end, half) = ((1.0 + a) * 0.5, a * 0.5);
+        let (d, e) = (half * b, (end - a) * b);
+        // Between these it is flat.
+        let from = [half - d, half, a - d, a, end - e, end, 1.0 - e];
+        move |x, click| {
+            let (v, side) = if a > x { (k[1] * x, 1) } else { (k[0] * (a - x), 2) };
+            let up = if x > from[6] {
+                true
+            } else if x > from[5] {
+                false
+            } else if x > from[4] {
+                true
+            } else if x > from[3] {
+                false
+            } else if x > from[2] {
+                true
+            } else if x > from[1] {
+                false
+            } else {
+                x > from[0]
+            };
+            (if up { v + -1.0 + click } else { -1.0 - click }, side)
+        }
+    })
+}
+
+/// A wave of curved pieces.
+fn curves(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    halves(cpu, ram, 52, |a, b, _| {
+        let low = a * b;
+        let half = 0.5 * a;
+        let middle = half + 0.5;
+        let k1 = 1.0 / (b - low);
+        let (up, turn, end) = (a - low, b - low + a, 1.0 - (b - low));
+        let k2 = 1.0 / low;
+        let k3 = 1.0 / (low - half);
+        let c = b - (0.5 + (low - half));
+        let k4 = 1.0 / c;
+        let k5 = 1.0 / (c + a - half - half);
+        move |x, click| {
+            let rise = |v: f32| (v + 2.0) * v;
+            let fall = |v: f32| (-v + 2.0) * v;
+            let (v, side) = if !(end > x) {
+                (rise((x - 1.0) * k1), 2)
+            } else if !(middle > x) {
+                (rise((x - middle) * k4), 2)
+            } else if !(turn > x) {
+                (fall((x - middle) * k5), 2)
+            } else if !(a > x) {
+                (fall((x - a) * k1), 2)
+            } else if !(up > x) {
+                (rise((x - a) * k2), 1)
+            } else if !(half > x) {
+                (rise((x - half) * k3), 1)
+            } else if !(low > x) {
+                (fall((x - half) * k3), 1)
+            } else {
+                (fall(x * k2), 1)
+            };
+            (v + click, side)
+        }
+    })
+}
+
+/// A triangle in each half with a jump in its middle.
+fn jumps(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    halves(cpu, ram, 48, |a, b, _| {
+        let low = a * b;
+        let k1 = 1.0 / (b - low);
+        let k2 = 1.0 / low;
+        let up = a - low;
+        let (turn, end) = (b + up, 1.0 - b + low);
+        let k3 = 2.0 / (turn - end);
+        let k4 = 2.0 / (low - up);
+        move |x, click| {
+            let (v, side) = if !(end > x) {
+                ((x - 1.0) * k1, 2)
+            } else if !(turn > x) {
+                (k3 * (x - end) - 1.0, 2)
+            } else if !(a > x) {
+                (k1 * (x - a), 2)
+            } else if !(up > x) {
+                (k2 * (x - a), 1)
+            } else if !(low > x) {
+                (k4 * (x - up) - 1.0, 1)
+            } else {
+                (k2 * x, 1)
+            };
+            (v + click, side)
+        }
+    })
+}
+
+/// A ramp and a fall in each half.
+fn slopes(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    halves(cpu, ram, 44, |a, b, _| {
+        let low = b * a;
+        let high = a + b - low;
+        let k = [2.0 / (high - 1.0), 1.0 / (high - a), 2.0 / (low - a), 1.0 / low];
+        move |x, click| {
+            let (v, side) = if !(high > x) {
+                (k[0] * (x - 1.0) - 1.0, 2)
+            } else if !(a > x) {
+                (k[1] * (x - a), 2)
+            } else if !(low > x) {
+                (k[2] * (x - a) - 1.0, 1)
+            } else {
+                (k[3] * x, 1)
+            };
+            (v + click, side)
+        }
+    })
+}
+
+/// A rectangle in each half, with edges that take their time.
+fn soft_pulse(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    halves(cpu, ram, 46, |a, b, s| {
+        let d = s.f(0x10c - 0x70);
+        let k = 1.0 / d;
+        let low = b * a;
+        let high = a + b - low;
+        move |x, click| {
+            let (v, side) = if d > x {
+                (-x * k, 1)
+            } else if low - d > x {
+                (-1.0, 1)
+            } else if low + d > x {
+                ((x - low) * k, 1)
+            } else if a - d > x {
+                (1.0, 1)
+            } else if a + d > x {
+                ((a - x) * k, 2)
+            } else if high - d > x {
+                (-1.0, 2)
+            } else if high + d > x {
+                ((x - high) * k, 2)
+            } else if 1.0 - d > x {
+                (1.0, 2)
+            } else {
+                ((1.0 - x) * k, 2)
+            };
+            (v + click, side)
+        }
+    })
+}
+
+/// A wave over its bow: rounder towards its ends.
+#[inline(always)]
+fn bow(x: f32) -> f32 {
+    x * (2.0 - x.abs())
+}
+
+/// The level and the click of a wave whose level goes its way step by step.
+struct Level {
+    now: f32,
+    more: f32,
+    click: f32,
+    left: f32,
+}
+
+impl Level {
+    fn of(s: &Wave) -> Self {
+        Self { more: s.f(0x10), now: s.f(0x14), left: s.f(0xfc - 0x70), click: s.f(0x104 - 0x70) }
+    }
+    #[inline(always)]
+    fn put(&mut self, y: f32) -> [f32; 2] {
+        let y = (y + self.click) * self.now;
+        self.click *= self.left;
+        self.now = self.now * STAY + self.more;
+        [y; 2]
+    }
+    fn store(&self, s: &mut Wave) {
+        s.put(0x14, self.now);
+        s.put(0x104 - 0x70, self.click);
+    }
+}
+
+/// Two ramps, the second as loud as it is set, each up to a corner and on with another slope. When they start anew
+/// they do so at the corner, or at `HALF` of it; `ROUND` for the bow over each.
+fn two_ramps<const HALF: bool, const ROUND: bool>(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let mut s = wave(cpu, ram)?;
+    let mut level = Level::of(&s);
+    let [more, mut corner] = s.floats(0xf4 - 0x70);
+    let mut x = s.f(0x100 - 0x70);
+    let [more2, mut corner2, step, step2, mut x2, loud_more, mut loud] = s.floats(0x118 - 0x70);
+    let start = if HALF { 0.5 } else { 1.0 };
+    let over = |v: f32| if ROUND { bow(v) } else { v };
+    let (mut out, mut ends) = ([0f32; 2 * STEP], 0);
+    for (i, out) in out.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+        if cpu.r[6] >> i & 1 != 0 {
+            x = corner * start;
+            x2 = corner2 * start;
+        }
+        let ramp = |x: f32, corner: f32| {
+            let v = if corner > x { x / corner } else { (1.0 - x) / (1.0 - corner) };
+            v + v - 1.0
+        };
+        let a = over(ramp(x, corner));
+        x += step;
+        if !(1.0 > x) {
+            ends |= 1 << i;
+            x -= 1.0;
+        }
+        let b = over(ramp(x2, corner2) * loud);
+        x2 += step2;
+        if !(1.0 > x2) {
+            x2 -= 1.0;
+        }
+        corner = corner * SLOWLY + more;
+        corner2 = corner2 * SLOWLY + more2;
+        loud = loud * SLOWLY + loud_more;
+        *out = level.put(a + b);
+    }
+    level.store(&mut s);
+    s.put(0xf8 - 0x70, corner);
+    s.put(0x100 - 0x70, x);
+    s.put(0x11c - 0x70, corner2);
+    s.put(0x128 - 0x70, x2);
+    s.put(0x130 - 0x70, loud);
+    played(cpu, ram, &s, &out, ends, if HALF && ROUND { 72 } else { 62 })
+}
+
+/// Two saws whose jump takes its time: a slope to a corner, a fall, and a slope back.
+fn two_bent_saws(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let mut s = wave(cpu, ram)?;
+    let mut level = Level::of(&s);
+    let [more, mut corner] = s.floats(0xf4 - 0x70);
+    let mut x = s.f(0x100 - 0x70);
+    let [more2, mut corner2, step, step2, mut x2, loud_more, mut loud, side] = s.floats(0x118 - 0x70);
+    let side2 = s.f(0x13c - 0x70);
+    let (mut out, mut ends) = ([0f32; 2 * STEP], 0);
+    let value = |x: f32, corner: f32, side: f32| {
+        if corner > x {
+            x / corner
+        } else if 1.0 - side > x {
+            let v = (corner - x) / (1.0 - side - corner);
+            v + v + 1.0
+        } else {
+            (x - 1.0) / side
+        }
+    };
+    for (i, out) in out.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+        if cpu.r[6] >> i & 1 != 0 {
+            x = 0.0;
+            x2 = 0.0;
+        }
+        let a = value(x, corner, side);
+        x += step;
+        corner = corner * SLOWLY + more;
+        if !(1.0 > x) {
+            ends |= 1 << i;
+            x -= 1.0;
+        }
+        let b = value(x2, corner2, side2) * loud;
+        x2 += step2;
+        if !(1.0 > x2) {
+            x2 -= 1.0;
+        }
+        corner2 = corner2 * SLOWLY + more2;
+        loud = loud * SLOWLY + loud_more;
+        *out = level.put(a + b);
+    }
+    level.store(&mut s);
+    s.put(0xf8 - 0x70, corner);
+    s.put(0x100 - 0x70, x);
+    s.put(0x11c - 0x70, corner2);
+    s.put(0x128 - 0x70, x2);
+    s.put(0x130 - 0x70, loud);
+    played(cpu, ram, &s, &out, ends, 66)
+}
+
+/// Two triangles cut off at a height that moves, with a slope that moves. `ROUND` for the bow over each.
+fn two_tops<const ROUND: bool>(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let mut s = wave(cpu, ram)?;
+    let mut level = Level::of(&s);
+    let [more, mut top] = s.floats(0xf4 - 0x70);
+    let mut x = s.f(0x100 - 0x70);
+    let [more2, mut top2, step, step2, mut x2, loud_more, mut loud] = s.floats(0x118 - 0x70);
+    let steep_at = if ROUND { [0x150, 0x154, 0x158, 0x15c] } else { [0x160, 0x164, 0x168, 0x16c] };
+    let [steep_more, mut steep, steep2_more, mut steep2] = steep_at.map(|o: usize| s.f(o - 0x70));
+    let (mut out, mut ends) = ([0f32; 2 * STEP], 0);
+    for (i, out) in out.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+        if cpu.r[6] >> i & 1 != 0 {
+            [x, x2] = if ROUND { [0.0; 2] } else { [(1.0 - top) * 0.5, (1.0 - top2) * 0.5] };
+        }
+        let value = |x: f32, top: f32, steep: f32| {
+            let v = between((top - (x + x - 1.0).abs()) * steep, 1.0, -1.0);
+            if ROUND { bow(v) } else { v }
+        };
+        let a = value(x, top, steep);
+        x += step;
+        if !(1.0 > x) {
+            ends |= 1 << i;
+            x -= 1.0;
+        }
+        let b = value(x2, top2, steep2) * loud;
+        x2 += step2;
+        if !(1.0 > x2) {
+            x2 -= 1.0;
+        }
+        top = top * SLOWLY + more;
+        top2 = top2 * SLOWLY + more2;
+        loud = loud * SLOWLY + loud_more;
+        steep = steep * SLOWLY + steep_more;
+        steep2 = steep2 * SLOWLY + steep2_more;
+        *out = if ROUND {
+            level.put(-(a + b))
+        } else {
+            let y = -((a + b - level.click) * level.now);
+            level.put(0.0);
+            [y; 2]
+        };
+    }
+    level.store(&mut s);
+    s.put(0xf8 - 0x70, top);
+    s.put(0x100 - 0x70, x);
+    s.put(0x11c - 0x70, top2);
+    s.put(0x128 - 0x70, x2);
+    s.put(0x130 - 0x70, loud);
+    s.put(steep_at[1] - 0x70, steep);
+    s.put(steep_at[3] - 0x70, steep2);
+    played(cpu, ram, &s, &out, ends, 74)
+}
+
+/// A bent saw, over its bow, times a triangle that runs along.
+fn saw_and_triangle(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let mut s = wave(cpu, ram)?;
+    let mut level = Level::of(&s);
+    let corner_more = s.f(0xec - 0x70);
+    let [mut corner, more, mut top] = s.floats(0xf0 - 0x70);
+    let mut x = s.f(0x100 - 0x70);
+    let mut seen = s.i(0x108 - 0x70);
+    let step = s.f(0x120 - 0x70);
+    let mut y = s.f(0x144 - 0x70);
+    let [steep_more, mut steep] = s.floats(0x150 - 0x70);
+    let (mut out, mut ends) = ([0f32; 2 * STEP], 0);
+    for (i, out) in out.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+        if cpu.r[6] >> i & 1 != 0 {
+            x = 0.0;
+            y = 0.5;
+        }
+        let v = if corner > x {
+            seen |= 2;
+            x / corner
+        } else {
+            seen |= 1;
+            (x - corner) / (1.0 - corner)
+        };
+        x += step;
+        if seen == 3 {
+            ends |= 1 << i;
+            seen = 0;
+        }
+        let v = bow(between((top - (v + v - 1.0).abs()) * steep, 1.0, -1.0));
+        if !(1.0 > x) {
+            x -= 1.0;
+        }
+        let w = y.abs();
+        *out = level.put(v * bow(w + w - 1.0));
+        y = y - step - step - step - step;
+        if !(y > -1.0) {
+            y += 2.0;
+        }
+        corner = corner * SLOWLY + corner_more;
+        top = top * SLOWLY + more;
+        steep = steep * SLOWLY + steep_more;
+    }
+    level.store(&mut s);
+    s.put(0xf0 - 0x70, corner);
+    s.put(0xf8 - 0x70, top);
+    s.put(0x100 - 0x70, x);
+    s.set(0x108 - 0x70, seen);
+    s.put(0x144 - 0x70, y);
+    s.put(0x154 - 0x70, steep);
+    played(cpu, ram, &s, &out, ends, 82)
+}
+
+/// The saw that is made of its edges: a table has the edge, the sum of the edges is the wave.
+fn edge_saw(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let mut s = wave(cpu, ram)?;
+    let k = Part::<0x30>::load(ram, 0x8950_64dc)?;
+    let m = Part::<0x18>::load(ram, 0x8950_66a8)?;
+    let tables = [0x8987_c898, 0x8987_c89c].map(|at| Part::<4>::load(ram, at).map(|p| p.i(0).cast_unsigned()));
+    let [Some(edges), Some(levels)] = tables else { return None };
+    let period = k.f(0) / (s.f(0) * k.f(4)) * 2.0;
+    let fall = k.f(8) / period;
+    let wide = if period > k.f(0xc) {
+        k.f(0xc)
+    } else if k.f(0x10) > period {
+        k.f(0x10)
+    } else {
+        period
+    };
+    let less = k.f(0x1c) * wide + -1.0;
+    let mut sharp = k.f(0x14) - k.f(0x18) / less;
+    if k.f(0x20) > sharp {
+        sharp = k.f(0x20);
+    }
+    let near = k.f(0x24);
+    let scale = near / wide;
+    let along = sharp * k.f(0x28) / scale;
+    let strong = sharp * k.f(0x2c);
+    let (mut x, step, end) = (s.f(0x100 - 0x70) * scale, scale * k.f(0x10), period * scale);
+    let keep = m.f(0) / period + 1.0;
+    let back = end * m.f(4);
+    let (level, mut now) = (s.f(0x10), s.f(0x14));
+    let (left, mut click) = (s.f(0xfc - 0x70), s.f(0x104 - 0x70));
+    let mut sum = s.f(0x110 - 0x70);
+    let mut other = s.i(0x114 - 0x70);
+    // Where the edge is, as far as it is near.
+    let edge = |ram: &mut _, x: f32| -> Option<Option<f32>> {
+        if !(near > x && x + near > 0.0) {
+            return Some(None);
+        }
+        let at = x * along;
+        let whole = at as i32;
+        let pair = Part::<8>::load(ram, edges.wrapping_add((whole << 2).cast_unsigned()))?;
+        let high = Part::<4>::load(ram, levels.wrapping_add(((x as i32) << 2).cast_unsigned()))?;
+        let [a, b] = pair.floats(0);
+        Some(Some(fma(b - a, at - whole as f32, a) * high.f(0)))
+    };
+    let mut here = edge(ram, x)?;
+    let (mut out, mut ends) = ([0f32; 2 * STEP], 0);
+    for (i, out) in out.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+        if cpu.r[6] >> i & 1 != 0 {
+            sum = 0.0;
+            other = 0;
+            x = 0.0;
+        }
+        sum *= keep;
+        if let Some(edge) = here {
+            sum = fma(edge, strong, sum);
+        }
+        sum += -fall;
+        x += step;
+        if x > end {
+            ends |= 1 << i;
+            x += back;
+        }
+        here = edge(ram, x)?;
+        *out = [(fma(sum, m.f(0xc), click * m.f(8)) + m.f(0x10)) * now; 2];
+        click *= left;
+        now = fma(level - now, m.f(0x14), now);
+    }
+    s.put(0x14, now);
+    s.put(0x100 - 0x70, x / scale);
+    s.put(0x104 - 0x70, click);
+    s.put(0x110 - 0x70, sum);
+    s.set(0x114 - 0x70, other);
+    played(cpu, ram, &s, &out, ends, 75)
+}
+
+/// A sample that plays in a loop, `BACK` from its end to its start, as far as it does not wait at an end. `r7` the
+/// sample, `r8` the place and `FR8` what is between it and the next, `FR9` how far each frame, `r1`, `r3` and `r6`
+/// where the loop ends and how long it is, `r9` how many frames, `FR12` to `FR15` the level.
+fn sample_loop<const BACK: bool>(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let count = cpu.r[9] as usize;
+    let (base, mut at) = (cpu.r[7], cpu.r[8].cast_signed());
+    let (start, end, len) = (cpu.r[1].cast_signed(), cpu.r[3].cast_signed(), cpu.r[6].cast_signed());
+    if count == 0 || count > STEP || len <= 0 || cpu.r[4] & PHYS & 7 != 0 {
+        return None;
+    }
+    let bank = banks(cpu)[0];
+    let mut f = regs(cpu, bank);
+    let (mut part, step) = (f[8], f[9]);
+    let (glide, level, mut now, scale) = (f[12], f[13], f[14], f[15]);
+    let mut out = [0f32; 2 * STEP];
+    let mut n = 0;
+    // What the last frame leaves in `r11` to `r14`.
+    let mut last = [0; 4];
+    while n < count {
+        let waits = if BACK { start > end && start >= at } else { end > start && at >= start };
+        if waits {
+            break;
+        }
+        let mut next = if BACK { at.wrapping_sub(1) } else { at.wrapping_add(1) };
+        if BACK {
+            if end > next {
+                next = next.wrapping_add(len);
+            }
+        } else if next > end {
+            next = next.wrapping_sub(len);
+        }
+        let mut value = |at: i32| -> Option<i32> {
+            Some(i32::from(i16::from_le_bytes(ram.load(base.wrapping_add((at << 1).cast_unsigned()))?)))
+        };
+        let (Some(a), Some(b)) = (value(at), value(next)) else { break };
+        let was = part;
+        part += step;
+        let whole = part as i32;
+        part -= whole as f32;
+        let a = if BACK { -a } else { a };
+        let by = if BACK { b + a } else { b - a };
+        let to = at.wrapping_add(whole);
+        // Around the loop more often than is worth it.
+        let past = if BACK { i64::from(end) - i64::from(to) } else { i64::from(to) - i64::from(end) };
+        if past > i64::from(len) * 64 {
+            return None;
+        }
+        last = if BACK { [cpu.r[11].cast_signed(), a, by, whole] } else { [at << 1, next << 1, by, a] };
+        at = to;
+        if BACK {
+            while end >= at {
+                at += len;
+            }
+        } else {
+            while at > end {
+                at -= len;
+            }
+        }
+        let y = fma(by as f32, was, a as f32) * now * scale;
+        out[2 * n] = y;
+        out[2 * n + 1] = y;
+        now = fma(glide, level - now, now);
+        n += 1;
+    }
+    if n == 0 {
+        return None;
+    }
+    ram.load_some(cpu.r[4], &mut [0; 8 * STEP][..8 * n])?;
+    ram.store_floats(cpu.r[4], &out[..2 * n]);
+    (f[8], f[14]) = (part, now);
+    put_regs(cpu, bank, &f);
+    cpu.r[4] = cpu.r[4].wrapping_add(8 * n as u32);
+    cpu.r[8] = at.cast_unsigned();
+    cpu.r[9] -= n as u32;
+    cpu.r[11..15].copy_from_slice(&last.map(i32::cast_unsigned));
+    Some(Done { pc: if n == count { 0x8950_9908 } else { cpu.pc }, steps: 42 * n as u64 })
+}
+
+/// One channel's frames, both sides of each the same after it, for what works on one side alone.
+#[inline(always)]
+fn in_place(cpu: &Cpu, ram: &mut impl Ram, r: usize) -> Option<Part<{ STEP * 8 }>> {
+    (cpu.r[r] & PHYS & 7 == 0).then(|| Part::load(ram, cpu.r[r]))?
+}
+
+/// Sync: takes off the output what the wave was when it last started anew. `r4` the state, `r5` the input, `r7` the
+/// output.
+fn hold_off(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let mut s = Part::<0x48>::load(ram, cpu.r[4])?;
+    let x = Part::<{ STEP * 8 }>::load(ram, cpu.r[5])?;
+    ram.load_some(cpu.r[7], &mut [0; 8 * STEP])?;
+    if cpu.r[5] != cpu.r[7] && overlap(cpu.r[5], 8 * STEP, cpu.r[7], 8 * STEP) {
+        return None;
+    }
+    let (amount, anew) = (s.f(0x28), s.i(0x44));
+    let level = 1.0 - amount * 0.5;
+    let mut held: [f32; 2] = s.floats(0x18);
+    let mut out = [0f32; 2 * STEP];
+    for (i, y) in out.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+        let x: [f32; 2] = x.floats(8 * i);
+        if anew >> i & 1 != 0 {
+            held = [x[0] * amount, x[1] * amount];
+        }
+        *y = [(x[0] - held[0]) * level, (x[1] - held[1]) * level];
+    }
+    ram.store_floats(cpu.r[7], &out);
+    s.put_all(0x18, &held);
+    ram.store(s.at, &s.bytes);
+    Some(Done { pc: cpu.pr, steps: 560 })
+}
+
+/// The ring modulator with an envelope: the input times how loud the other one is. `r13` the input, `r11` the output,
+/// `FR2` the loudness that `FR7` goes to, by `FR3` every four frames, `FR14` the level, which `FR15` moves.
+fn ring_by_level(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let x = Part::<{ STEP * 8 }>::load(ram, cpu.r[13])?;
+    ram.load_some(cpu.r[11], &mut [0; 8 * STEP])?;
+    if cpu.r[11] & PHYS & 7 != 0 || cpu.r[11] != cpu.r[13] && overlap(cpu.r[11], 8 * STEP, cpu.r[13], 8 * STEP) {
+        return None;
+    }
+    let bank = banks(cpu)[0];
+    let mut f = regs(cpu, bank);
+    let mut out = [0f32; 2 * STEP];
+    for (i, y) in out.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+        f[14] += f[15];
+        *y = [x.f(8 * i) * (f[7] * f[14]); 2];
+        if i % 4 == 3 {
+            f[7] = fma(f[2] - f[7], f[3], f[7]);
+        }
+    }
+    ram.store_floats(cpu.r[11], &out);
+    put_regs(cpu, bank, &f);
+    cpu.r[1] = 0;
+    cpu.r[11] = cpu.r[11].wrapping_add(8 * STEP as u32);
+    cpu.r[13] = cpu.r[13].wrapping_add(8 * STEP as u32);
+    Some(Done { pc: 0x8952_7a78, steps: 370 })
+}
+
+/// How loud the left side at `r4` is. The OS counts every eighth frame twice.
+fn loudness(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let x = Part::<{ STEP * 8 }>::load(ram, cpu.r[4])?;
+    let mut sum = 0f32;
+    for i in 0..STEP {
+        let x = x.f(8 * i).abs();
+        sum += x;
+        if i % 8 == 7 {
+            sum += x;
+        }
+    }
+    let bank = banks(cpu)[0];
+    cpu.fr[bank][0] = (sum * f32::from_bits(0x2e7f_ffff)).to_bits();
+    Some(Done { pc: cpu.pr, steps: 155 })
+}
+
+/// Eight poles and a second-order part before them, with fixed numbers for each type. `r4` the state, `r5` what has the
+/// type, `r7` the samples.
+fn eight_poles(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let [kind] = ram.load(cpu.r[5].wrapping_add(4))?;
+    let t = Part::<0x6c>::load(ram, 0x897d_4670 + 0x6c * u32::from(kind))?;
+    let t: [f32; 27] = t.floats(0);
+    let mut frames = in_place(cpu, ram, 7)?;
+    let mut s = Part::<56>::load(ram, cpu.r[4].wrapping_add(0x1c))?;
+    let [mut band, mut low, mut a1, mut a2, mut b1, mut b2, mut c1, mut c2, mut d1, mut d2, mut e1, mut e2, mut g, h] = s.floats(0);
+    for i in 0..STEP {
+        low = fma(t[8], band, low);
+        let v = fma(t[9], band, frames.f(8 * i)) - low;
+        band = fma(t[8], v, band);
+        let v = fma(t[2], a2, fma(t[1], a1, v * t[0]));
+        (a1, a2) = (v, a1);
+        let v = fma(t[11], b2, fma(t[10], b1, v * t[3]));
+        let w = fma(t[14], b2, fma(t[13], b1, v * t[12]));
+        let w = fma(t[16], c2, fma(t[15], c1, w));
+        (b1, b2) = (v, b1);
+        let v = fma(t[19], c2, fma(t[18], c1, w * t[17]));
+        let v = fma(t[21], d2, fma(t[20], d1, v));
+        (c1, c2) = (w, c1);
+        let w = fma(t[24], d2, fma(t[23], d1, v * t[22]));
+        let w = fma(t[26], e2, fma(t[25], e1, w));
+        (d1, d2) = (v, d1);
+        let v = fma(t[7], h, fma(t[6], g, fma(t[5], e2, w * t[4])));
+        (e1, e2) = (w, e1);
+        g = v;
+        let y = fma(0.5, g, e1);
+        frames.put(8 * i, y);
+        frames.put(8 * i + 4, y);
+    }
+    frames.store(ram);
+    s.put_all(0, &[band, low, a1, a2, b1, b2, c1, c2, d1, d2, e1, e2, g, h]);
+    s.store(ram);
+    Some(Done { pc: cpu.pr, steps: 3800 })
+}
+
+/// What comes out of the filter of two poles: the high, the band, both sides of it, or the high less the low.
+const HIGH_OUT: u8 = 0;
+const BAND_OUT: u8 = 1;
+const NOTCH_OUT: u8 = 2;
+const PEAK_OUT: u8 = 3;
+
+/// The filter of two poles. `r4` the state, `r5` the samples, `FR1` and `FR2` resonance and cutoff, `FR4` and `FR5`
+/// their steps every four samples.
+fn two_poles<const OUT: u8>(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let mut frames = in_place(cpu, ram, 5)?;
+    let mut s = Part::<0xc4>::load(ram, cpu.r[4])?;
+    let f = regs(cpu, banks(cpu)[0]);
+    let (mut damp, mut cut) = (f[1], f[2]);
+    let (mut band, mut low) = (s.f(0x1c), s.f(0x20));
+    let level = fma(-damp, 0.5, 0.5);
+    for i in 0..STEP {
+        if i % 4 == 0 {
+            damp += f[4];
+            cut += f[5];
+        }
+        low = fma(band, cut, low);
+        let y = fma(band, damp, -frames.f(8 * i) * level - low);
+        band = fma(y, cut, band);
+        let y = match OUT {
+            HIGH_OUT => y,
+            BAND_OUT => band,
+            NOTCH_OUT => y + low,
+            _ => y - low,
+        };
+        frames.put(8 * i, y);
+        frames.put(8 * i + 4, y);
+    }
+    frames.store(ram);
+    s.put_all(0x1c, &[band, low]);
+    s.put_all(0xbc, &[damp, cut]);
+    s.store(ram);
+    Some(Done { pc: cpu.pr, steps: 430 })
+}
+
+/// Six filters side by side and how much of them: `r4` the state, `r5` what has the type, `r7` the samples.
+fn six_bands(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    const N: usize = 6;
+    let [kind] = ram.load(cpu.r[5].wrapping_add(4))?;
+    let t = Part::<0x48>::load(ram, 0x897d_4b80 + 0x48 * u32::from(kind))?;
+    let mut frames = in_place(cpu, ram, 7)?;
+    let mut s = Part::<0xcc>::load(ram, cpu.r[4])?;
+    let column = |c: usize| -> [f32; N] { std::array::from_fn(|n| t.f(12 * n + 4 * c)) };
+    let [cuts, damps, levels] = [column(0), column(1), column(2)];
+    let (mut wide, mut wet) = (s.f(0xbc), s.f(0xc0));
+    let (wider, wetter) = ((s.f(0xa4) - wide) * s.f(0xc4), (s.f(0xa8) - wet) * s.f(0xc8));
+    let mut band: [f32; N] = std::array::from_fn(|n| s.f(0x1c + 8 * n));
+    let mut low: [f32; N] = std::array::from_fn(|n| s.f(0x20 + 8 * n));
+    let mut cut = [0f32; N];
+    for i in 0..STEP {
+        if i % 4 == 0 {
+            wide += wider;
+            wet += wetter;
+            cut = cuts.map(|c| c * wide);
+        }
+        let x = frames.f(8 * i);
+        for n in 0..N {
+            low[n] = fma(cut[n], band[n], low[n]);
+            let high = fma(damps[n], band[n], x) - low[n];
+            band[n] = fma(cut[n], high, band[n]);
+        }
+        let mut sum = levels[0] * band[0];
+        for n in 1..N {
+            sum = fma(levels[n], band[n], sum);
+        }
+        let y = sum * wet + (1.0 - wet) * x;
+        frames.put(8 * i, y);
+        frames.put(8 * i + 4, y);
+    }
+    frames.store(ram);
+    for n in 0..N {
+        s.put_all(0x1c + 8 * n, &[band[n], low[n]]);
+    }
+    s.put_all(0xbc, &[wide, wet]);
+    s.store(ram);
+    Some(Done { pc: cpu.pr, steps: 3200 })
+}
+
+/// Noise: a number made from the one before, which stays for some frames. `r4` the output, `r5` the oscillator.
+fn noise(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let mut s = Part::<0xf8>::load(ram, cpu.r[5].wrapping_add(0x80))?;
+    ram.load_some(cpu.r[4], &mut [0; 8 * STEP])?;
+    let each = usize::from(s.bytes[0x174 - 0x80]);
+    if each == 0 || cpu.r[4] & PHYS & 7 != 0 || overlap(cpu.r[4], 8 * STEP, s.at, 0xf8) {
+        return None;
+    }
+    let (mut last, mut other) = (s.i(0x108 - 0x80), s.i(0x170 - 0x80));
+    let (level, mut now) = (s.f(0), s.f(4));
+    let (left, mut click) = (s.f(0xfc - 0x80), s.f(0x104 - 0x80));
+    let mut out = [0f32; 2 * STEP];
+    for out in out.chunks_mut(2 * each) {
+        last = last.wrapping_mul(!0xff + 6).wrapping_add((other << 7).wrapping_sub(other)).wrapping_add(0x1e);
+        other = ((other << 6).wrapping_sub(other) << 2).wrapping_add(last);
+        let y = last as f32;
+        for out in out.as_chunks_mut::<2>().0 {
+            *out = [(click + y) * now; 2];
+            click *= left;
+            now = fma(level - now, 0.031_25, now);
+        }
+    }
+    ram.store_floats(cpu.r[4], &out);
+    s.put(4, now);
+    s.set(0x108 - 0x80, last);
+    s.put(0x104 - 0x80, click);
+    s.set(0x170 - 0x80, other);
+    s.store(ram);
+    cpu.r[0] = 0;
+    Some(Done { pc: cpu.pr, steps: 50 + STEP as u64 * 18 + STEP.div_ceil(each) as u64 * 20 })
+}
+
+/// A filter of two poles in a loop with a curve of 128 places. `r7` the samples, `r13` its numbers, `r14` the curve, the
+/// rest in `FR1` to `FR12`; resonance and cutoff glide every four samples.
+fn bent_filter(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    if cpu.r[12] as usize != STEP || cpu.r[6] != 0 {
+        return None;
+    }
+    let steps: [f32; 2] = Part::<8>::load(ram, cpu.r[15].wrapping_add(0xc))?.floats(0);
+    let k = Part::<0x1c>::load(ram, cpu.r[13])?;
+    let (back, gain, slope) = (k.f(8), k.f(0x14), k.f(0x18));
+    let curve = Part::<0x200>::load(ram, cpu.r[14])?;
+    let mut frames = in_place(cpu, ram, 7)?;
+    let bank = banks(cpu)[0];
+    let mut f = regs(cpu, bank);
+    let mut damp = 0.0;
+    let mut whole = 0i32;
+    for i in 0..STEP {
+        if i % 4 == 0 {
+            f[1] += steps[0];
+            f[2] += steps[1];
+            let open = 1.0 - f[1];
+            damp = open * open * f[9] + f[10];
+        }
+        f[7] = fma(f[6], f[2], f[7]);
+        f[6] = fma(frames.f(8 * i) - f[7] - f[6], damp, f[6]);
+        let at = fma(f[7] * f[4], gain, gain);
+        whole = at as i32;
+        let part = at - whole as f32;
+        let bent = if whole >= 127 {
+            curve.f(4 * 127)
+        } else if whole < 0 {
+            curve.f(0)
+        } else {
+            let [a, b] = curve.floats(4 * whole as usize);
+            fma(1.0 - part, a, b * part)
+        };
+        let straight = (slope * at - 1.0) * (1.0 - f[1]);
+        let y = (straight + bent * f[1]) * f[5] - f[8];
+        f[8] = fma(back, y, f[8]);
+        let y = y * f[12];
+        frames.put(8 * i, y);
+        frames.put(8 * i + 4, y);
+    }
+    frames.store(ram);
+    put_regs(cpu, bank, &f);
+    cpu.r[6] = STEP as u32;
+    cpu.r[7] = cpu.r[7].wrapping_add(8 * (STEP as u32 - 1));
+    cpu.r[8] = whole.cast_unsigned();
+    Some(Done { pc: 0x8950_3c1c, steps: 1700 })
+}
+
+/// An amplifier of two stages, each a curve between two limits, and the tone after them. `r4` the state, `r6` the
+/// samples, `r14` its numbers, the rest in the `FR`s.
+fn two_stages(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    if cpu.r[13] as usize != STEP || cpu.r[5] != 0 {
+        return None;
+    }
+    let glide = Part::<4>::load(ram, cpu.r[15].wrapping_add(0x14))?.f(0);
+    let k = Part::<0x4c>::load(ram, cpu.r[14])?;
+    let tone: [f32; 4] = Part::<16>::load(ram, cpu.r[4].wrapping_add(0x8c))?.floats(0);
+    let mut frames = in_place(cpu, ram, 6)?;
+    let bank = banks(cpu)[0];
+    let mut f = regs(cpu, bank);
+    let (mut gain, scale, half, most, least) = (f[1], f[2], f[10], f[12], f[13]);
+    let (before, curve): ([f32; 7], [f32; 3]) = (k.floats(0x18), k.floats(0x38));
+    let (old, out, bias) = (k.f(8), k.f(0x2c), k.f(0x48));
+    let limit = |x: f32| between(x, most, least);
+    // What a stage makes of this value and the one before it, and of both together.
+    let stage = |x: f32, was: f32, both: f32| {
+        let x = fma(old, both, fma(was, half, x * half));
+        let square = x * x;
+        fma(x * square, curve[2], fma(square, curve[1], x * curve[0]))
+    };
+    let gains = every_four(gain, glide);
+    gain = gains[STEP / 4 - 1];
+    let [mut f4, mut f5, mut f6, mut f7, mut f8, mut f9]: [f32; 6] = std::array::from_fn(|i| f[4 + i]);
+    let mut f15 = f[15];
+    let mut made = [0f32; 2 * STEP];
+    in_halves(
+        |i| {
+            let x = frames.f(8 * i) * scale * gains[i / 4] - f4;
+            f4 = fma(before[0], x, f4);
+            let was = f5;
+            f5 = fma(before[1], x - was, was);
+            let x = limit(bias * f5);
+            let y = stage(x, f6, limit(was + f5));
+            f6 = x;
+            let was = f7;
+            f7 = fma(before[2], y - was, was);
+            (was, f7)
+        },
+        |i, (was, now)| {
+            let x = limit(now * before[6]);
+            let y = stage(x, f15, limit((was + now) * k.f(0x34)));
+            f15 = x;
+            let high = y - f8;
+            f8 = fma(before[3], high, f8);
+            let middle = f8 - f9;
+            f9 = fma(before[4], middle, f9);
+            let y = fma(tone[3], f9, fma(tone[2], middle, high * tone[1])) * out * tone[0];
+            made[2 * i] = y;
+            made[2 * i + 1] = y;
+        },
+    );
+    f[4..10].copy_from_slice(&[f4, f5, f6, f7, f8, f9]);
+    f[15] = f15;
+    frames.put_all(0, &made);
+    frames.store(ram);
+    f[1] = gain;
+    put_regs(cpu, bank, &f);
+    cpu.r[5] = STEP as u32;
+    cpu.r[6] = cpu.r[6].wrapping_add(8 * (STEP as u32 - 1));
+    Some(Done { pc: 0x894f_7ed8, steps: 4100 })
+}
+
+/// The wave of four straight lines, its phase moved by another oscillator. `r1` the output, `r7` the other's samples, which
+/// it clears, `r12` the frames at which it starts anew, `r14` the oscillator, `r15` its corners and slopes.
+fn moved_lines(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    if cpu.r[13] as usize != STEP || cpu.r[2] as usize != STEP || cpu.r[4] != 1 {
+        return None;
+    }
+    let k: [f32; 11] = Part::<0x2c>::load(ram, cpu.r[15])?.floats(0);
+    let [step, corner, left, second, third, last, first, off, rise, fall, much] = k;
+    let level = Part::<4>::load(ram, cpu.r[14].wrapping_add(0x80))?.f(0);
+    let moves = in_place(cpu, ram, 7)?;
+    ram.load_some(cpu.r[1], &mut [0; 8 * STEP])?;
+    if cpu.r[1] & PHYS & 7 != 0 || overlap(cpu.r[1], 8 * STEP, cpu.r[7], 8 * STEP) {
+        return None;
+    }
+    let bank = banks(cpu)[0];
+    let mut f = regs(cpu, bank);
+    let (full, glide, sign) = (f[4], f[11], f[13]);
+    let (mut now, mut x, mut click) = (f[1], f[7], f[10]);
+    let (mut seen, mut ends) = (cpu.r[6], cpu.r[5]);
+    let whole = second == corner;
+    let mut count = None;
+    let mut out = [0f32; 2 * STEP];
+    for (i, out) in out.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+        if cpu.r[12] >> i & 1 != 0 {
+            x = 0.0;
+        }
+        let y = if third > x {
+            if corner > x {
+                seen |= 1;
+                if second > x { fma(x, first, -1.0) } else { fma(x + off, rise, -1.0) }
+            } else {
+                seen |= 2;
+                fma(x + off, fall, -1.0)
+            }
+        } else {
+            seen |= 2;
+            fma(x - 1.0, last, -1.0)
+        };
+        if seen == 3 {
+            seen = 0;
+            ends |= 1 << i;
+        }
+        let [l, r]: [f32; 2] = moves.floats(8 * i);
+        x = fma((l / full + r / full) / 2.0, much, x) + step;
+        if 1.0 > x {
+            if !(x > 0.0) {
+                x += 1.0;
+            }
+        } else {
+            x -= 1.0;
+            if whole {
+                ends |= 1 << i;
+            }
+            // Where the OS goes on in another copy of the loop, which leaves this count as it is.
+            count.get_or_insert(STEP - i);
+        }
+        *out = [fma(y, sign, click) * now * full; 2];
+        click *= left;
+        now = fma(level - now, glide, now);
+    }
+    ram.store_floats(cpu.r[7], &[0.0; 2 * STEP]);
+    ram.store_floats(cpu.r[1], &out);
+    (f[1], f[7], f[10]) = (now, x, click);
+    put_regs(cpu, bank, &f);
+    cpu.r[13] = count.unwrap_or(0) as u32;
+    (cpu.r[6], cpu.r[5]) = (seen, ends);
+    Some(Done { pc: 0x8950_7fc0, steps: 72 * STEP as u64 })
+}
+
+/// Where a sample is at each frame, whole samples and their parts kept apart. `r1` the place, `r2` the part, `r3` the
+/// step, `r5` and `r6` how many bits the part has, `r10` where the places go, `r12` the frames.
+fn sample_times<const END: u32>(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let frames = cpu.r[12] as usize;
+    if frames == 0 || frames > 16 || cpu.r[10] & 3 != 0 {
+        return None;
+    }
+    let mut times = [0u8; 64];
+    let times = &mut times[..4 * frames];
+    ram.load_some(cpu.r[10], times)?;
+    let (mut whole, mut part) = (cpu.r[1], cpu.r[2]);
+    for time in times.as_chunks_mut::<4>().0 {
+        part = part.wrapping_add(cpu.r[3]);
+        *time = whole.to_le_bytes();
+        cpu.r[0] = shad(part.cast_signed(), cpu.r[5].cast_signed()).cast_unsigned();
+        part &= cpu.r[6];
+        whole = whole.wrapping_add(cpu.r[0]);
+    }
+    ram.store_some(cpu.r[10], times);
+    (cpu.r[1], cpu.r[2], cpu.r[12]) = (whole, part, 0);
+    cpu.r[10] = cpu.r[10].wrapping_add(4 * frames as u32);
+    Some(Done { pc: END, steps: 9 * frames as u64 })
+}
+
+/// A voice part that is off: silence. `r14` the output, `r2` how many pairs of frames.
+fn silence(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let pairs = cpu.r[2] as usize;
+    if pairs == 0 || pairs > STEP / 2 || cpu.r[14] & 15 != 0 || cpu.fr[banks(cpu)[0]][8] != 0 {
+        return None;
+    }
+    ram.load_some(cpu.r[14], &mut [0; 8 * STEP][..16 * pairs])?;
+    ram.store_floats(cpu.r[14], &[0.0; 2 * STEP][..4 * pairs]);
+    cpu.r[0] = 12;
+    cpu.r[2] = 0;
+    cpu.r[14] = cpu.r[14].wrapping_add(16 * pairs as u32);
+    Some(Done { pc: 0x894f_2898, steps: 9 * pairs as u64 })
+}
+
+/// The filter of one pole, or what it takes away if `HIGH`. `r4` the state, `r5` the samples, `FR2` the cutoff, `FR5`
+/// its step every four samples.
+fn one_pole<const HIGH: bool>(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let mut frames = in_place(cpu, ram, 5)?;
+    let mut s = Part::<0xc4>::load(ram, cpu.r[4])?;
+    let f = regs(cpu, banks(cpu)[0]);
+    let (mut cut, mut low) = (f[2], s.f(0x1c));
+    for i in 0..STEP {
+        if i % 4 == 0 {
+            cut += f[5];
+        }
+        let high = frames.f(8 * i) - low;
+        low = fma(high, cut, low);
+        let y = if HIGH { high } else { low };
+        frames.put(8 * i, y);
+        frames.put(8 * i + 4, y);
+    }
+    frames.store(ram);
+    s.put(0xc0, cut);
+    s.put(0x1c, low);
+    s.store(ram);
+    Some(Done { pc: cpu.pr, steps: 260 })
+}
+
+/// A filter of four poles below one cutoff and one of four poles above the other, added. `r4` the state, `r5` the samples,
+/// `FR1` and `FR2` the cutoffs, `FR4` and `FR5` their steps every four samples, `FR6` and `FR7` the resonances.
+fn split(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let mut frames = in_place(cpu, ram, 5)?;
+    let mut s = Part::<0xc4>::load(ram, cpu.r[4])?;
+    let f = regs(cpu, banks(cpu)[0]);
+    let (mut below, mut above, damp, damp2) = (f[1], f[2], f[6], f[7]);
+    let [mut b1, mut l1, mut b2, mut l2, mut b3, mut l3, mut b4, mut l4]: [f32; 8] = s.floats(0x1c);
+    for i in 0..STEP {
+        if i % 4 == 0 {
+            below += f[4];
+            above += f[5];
+        }
+        let x = frames.f(8 * i);
+        l1 = fma(below, b1, l1);
+        b1 = fma(below, fma(damp, b1, x * damp - l1), b1);
+        l2 = fma(below, b2, l2);
+        b2 = fma(below, fma(damp, b2, l1 - l2), b2);
+        l3 = fma(above, b3, l3);
+        let high = fma(damp2, b3, x * damp2 - l3);
+        b3 = fma(above, high, b3);
+        l4 = fma(above, b4, l4);
+        let high = fma(damp2, b4, high - l4);
+        b4 = fma(above, high, b4);
+        let y = high + l2;
+        frames.put(8 * i, y);
+        frames.put(8 * i + 4, y);
+    }
+    frames.store(ram);
+    s.put_all(0x1c, &[b1, l1, b2, l2, b3, l3, b4, l4]);
+    s.put_all(0xbc, &[below, above]);
+    s.store(ram);
+    Some(Done { pc: cpu.pr, steps: 1230 })
+}
+
+/// A delay whose new length fades in. `r4` the state, `r7` the samples.
+fn faded_delay(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    const SIZE: i32 = 3267;
+    let mut frames = in_place(cpu, ram, 7)?;
+    let mut s = Part::<0xe8>::load(ram, cpu.r[4])?;
+    let (mut at, line) = (s.i(4), s.i(8).cast_unsigned());
+    let (mut low, share) = (s.f(0x34), s.f(0x38));
+    // The OS has this only once a block.
+    let level = s.f(0xc0) + (s.f(0xa8) - s.f(0xc0)) * s.f(0xc8);
+    let (mut old, new) = (s.f(0xbc), s.f(0xd8));
+    let (mut part, next, mut fade) = (s.f(0xdc), s.f(0xe0), s.f(0xe4));
+    let (from, to) = (old as i32, new as i32);
+    let good = |d: i32| (0..SIZE - 1).contains(&d);
+    if !good(from) || !good(to) || !(-1..SIZE).contains(&at) || line & PHYS & 3 != 0 || overlap(line, 4 * SIZE as usize, cpu.r[7], 8 * STEP) || overlap(line, 4 * SIZE as usize, s.at, 0xe8) {
+        return None;
+    }
+    ram.load_some(line, &mut [0])?;
+    ram.load_some(line.wrapping_add(4 * SIZE.cast_unsigned() - 1), &mut [0])?;
+    let place = |p: i32| line.wrapping_add(4 * p.rem_euclid(SIZE).cast_unsigned());
+    // How many of `n` samples from `p` on come before the line's end.
+    let before_end = |p: i32, n: usize| n.min((SIZE - p.rem_euclid(SIZE)) as usize);
+    let start = (at + 1) % SIZE;
+    // What each delay reads in this block: entry i and the one after it for frame i.
+    let mut window = |d: i32| -> Option<[f32; STEP + 1]> {
+        let (p, mut bytes) = (start - d - 1, [0u8; 4 * (STEP + 1)]);
+        let (a, b) = bytes.split_at_mut(4 * before_end(p, STEP + 1));
+        ram.load_some(place(p), a)?;
+        if !b.is_empty() {
+            ram.load_some(line, b)?;
+        }
+        Some(std::array::from_fn(|i| f32::from_le_bytes([bytes[4 * i], bytes[4 * i + 1], bytes[4 * i + 2], bytes[4 * i + 3]])))
+    };
+    let (mut a, mut b) = (window(from)?, window(to)?);
+    let (from, to) = (from as usize, to as usize);
+    let mut made = [0u8; 4 * STEP];
+    for i in 0..STEP {
+        let pair = |w: &[f32; STEP + 1]| w[i + 1] * (1.0 - part) + w[i] * part;
+        let (x, y) = (pair(&a), pair(&b));
+        let high = frames.f(8 * i) - low;
+        low = fma(high, share, low);
+        made[4 * i..4 * i + 4].copy_from_slice(&high.to_le_bytes());
+        // A delay shorter than the block hears what the block itself wrote.
+        if let Some(w) = a.get_mut(i + from + 1) {
+            *w = high;
+        }
+        if let Some(w) = b.get_mut(i + to + 1) {
+            *w = high;
+        }
+        let y = (x * (1.0 - fade) + y * fade) * level + high;
+        frames.put(8 * i, y);
+        frames.put(8 * i + 4, y);
+        fade += f32::from_bits(0x3b03_126e);
+        if fade > 1.0 {
+            fade = 1.0;
+            old = new;
+            part = next;
+        }
+    }
+    let (a, b) = made.split_at(4 * before_end(start, STEP));
+    ram.store_some(place(start), a);
+    if !b.is_empty() {
+        ram.store_some(line, b);
+    }
+    at = (start + STEP as i32 - 1) % SIZE;
+    frames.store(ram);
+    s.set(4, at);
+    s.put(0x34, low);
+    s.put_all(0xbc, &[old, level]);
+    s.put(0xe4, fade);
+    s.store(ram);
+    Some(Done { pc: cpu.pr, steps: 2600 })
+}
+
+/// Where the player of a plain sample is between two frames, and the level it plays at.
+struct Reader {
+    count: usize,
+    base: u32,
+    at: i32,
+    part: f32,
+    step: f32,
+    glide: f32,
+    level: f32,
+    now: f32,
+    scale: f32,
+    out: [f32; 2 * STEP],
+    n: usize,
+}
+
+impl Reader {
+    fn of(cpu: &Cpu) -> Option<Self> {
+        let count = cpu.r[9] as usize;
+        if count == 0 || count > STEP || cpu.r[4] & PHYS & 7 != 0 {
+            return None;
+        }
+        let f = regs(cpu, banks(cpu)[0]);
+        let (base, at) = (cpu.r[7], cpu.r[8].cast_signed());
+        let (part, step, glide, level, now, scale) = (f[8], f[9], f[12], f[13], f[14], f[15]);
+        Some(Self { count, base, at, part, step, glide, level, now, scale, out: [0.0; 2 * STEP], n: 0 })
+    }
+    #[inline(always)]
+    fn value(&self, ram: &mut impl Ram, at: i32) -> Option<i32> {
+        Some(i32::from(i16::from_le_bytes(ram.load(self.base.wrapping_add((at << 1).cast_unsigned()))?)))
+    }
+    /// One frame between `a` and what is `by` from it. Says how many values the next is away.
+    #[inline(always)]
+    fn put(&mut self, a: i32, by: i32) -> i32 {
+        let was = self.part;
+        self.part += self.step;
+        let whole = self.part as i32;
+        self.part -= whole as f32;
+        let y = fma(by as f32, was, a as f32) * self.now * self.scale;
+        self.out[2 * self.n] = y;
+        self.out[2 * self.n + 1] = y;
+        self.now = fma(self.glide, self.level - self.now, self.now);
+        self.n += 1;
+        whole
+    }
+    /// The OS goes on at `end` when all frames are there, else with the frame that is next.
+    fn done(self, cpu: &mut Cpu, ram: &mut impl Ram, end: u32, steps: u64) -> Option<Done> {
+        if self.n == 0 {
+            return None;
+        }
+        ram.load_some(cpu.r[4], &mut [0; 8 * STEP][..8 * self.n])?;
+        ram.store_floats(cpu.r[4], &self.out[..2 * self.n]);
+        let bank = banks(cpu)[0];
+        let mut f = regs(cpu, bank);
+        (f[8], f[14]) = (self.part, self.now);
+        put_regs(cpu, bank, &f);
+        cpu.r[4] = cpu.r[4].wrapping_add(8 * self.n as u32);
+        cpu.r[8] = self.at.cast_unsigned();
+        cpu.r[9] -= self.n as u32;
+        Some(Done { pc: if self.n == self.count { end } else { cpu.pc }, steps: steps * self.n as u64 })
+    }
+}
+
+/// A sample that plays once, `BACK` from its end to its start, up to `r1`. The registers are those of `sample_loop`.
+fn sample_once<const BACK: bool>(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let mut p = Reader::of(cpu)?;
+    let end = cpu.r[1].cast_signed();
+    let mut last = None;
+    while p.n < p.count && if BACK { end < p.at } else { p.at < end } {
+        let next = if BACK { p.at.wrapping_sub(1) } else { p.at.wrapping_add(1) };
+        let (Some(a), Some(b)) = (p.value(ram, p.at), p.value(ram, next)) else { break };
+        let a = if BACK { -a } else { a };
+        let by = if BACK { b + a } else { b - a };
+        let whole = p.put(a, by);
+        p.at = p.at.wrapping_add(whole);
+        last = Some([a, by, whole]);
+    }
+    let done = p.done(cpu, ram, 0x8950_9908, 30)?;
+    let [a, by, whole] = last?.map(i32::cast_unsigned);
+    (cpu.r[11], cpu.r[12]) = (a, by);
+    if BACK {
+        cpu.r[14] = whole;
+    }
+    Some(done)
+}
+
+/// A sample whose loop goes to and fro, `BACK` if it starts at its end. What comes back is upside down. `r10` where
+/// the place in the sample goes, `r14` the far end of the way back, `r6` how long both ways are, the other registers
+/// those of `sample_loop`.
+fn sample_swing<const BACK: bool>(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let mut p = Reader::of(cpu)?;
+    let (start, low, end) = (cpu.r[1].cast_signed(), cpu.r[2].cast_signed(), cpu.r[3].cast_signed());
+    let (round, far) = (cpu.r[6].cast_signed(), cpu.r[14].cast_signed());
+    if round <= 0 || overlap(cpu.r[10], 4, cpu.r[4], 8 * STEP) {
+        return None;
+    }
+    ram.load_some(cpu.r[10], &mut [0; 4])?;
+    let (mut r11, mut r12, mut r13) = (cpu.r[11].cast_signed(), cpu.r[12].cast_signed(), cpu.r[13].cast_signed());
+    let mut place = 0;
+    while p.n < p.count {
+        if if BACK { start > end && start >= p.at } else { end > start && p.at >= start } {
+            break;
+        }
+        let mut along = false;
+        // The place, whether it is upside down there, where the next is and whether that is.
+        let (here, over, next, next_over) = if BACK {
+            if p.at > end {
+                along = true;
+                (p.at, true, p.at.wrapping_sub(1), false)
+            } else if p.at == end {
+                (p.at, true, p.at.wrapping_add(1), true)
+            } else if p.at > far {
+                let at = (end << 1).wrapping_sub(p.at);
+                (at, false, at.wrapping_add(1), true)
+            } else {
+                (low, false, low.wrapping_sub(1), false)
+            }
+        } else if end > p.at {
+            along = true;
+            (p.at, false, p.at.wrapping_add(1), false)
+        } else if p.at == end {
+            (p.at, false, p.at.wrapping_sub(1), true)
+        } else if far > p.at {
+            let at = (end << 1).wrapping_sub(p.at);
+            (at, true, at.wrapping_sub(1), true)
+        } else {
+            let at = p.at.wrapping_sub(round);
+            (at, true, at.wrapping_add(1), false)
+        };
+        let (Some(a), Some(b)) = (p.value(ram, here), p.value(ram, next)) else { break };
+        let (a, b) = (if over { -a } else { a }, if next_over { -b } else { b });
+        let by = if BACK { b + a } else { b - a };
+        if BACK {
+            (r11, r12) = (a, by);
+            if p.at < end {
+                r13 = if p.at > far { here } else { end << 1 };
+            }
+        } else {
+            (r11, r12, r13) = (next << 1, a, by);
+        }
+        let to = p.at.wrapping_add(p.put(a, by));
+        let past = if BACK { i64::from(far) - i64::from(to) } else { i64::from(to) - i64::from(far) };
+        // Around the loop more often than is worth it.
+        if past > i64::from(round) * 64 {
+            return None;
+        }
+        p.at = to;
+        if past > 0 {
+            let back = (past.cast_unsigned().div_ceil(u64::from(round.cast_unsigned())) as i32).wrapping_mul(round);
+            p.at = if BACK { to.wrapping_add(back) } else { to.wrapping_sub(back) };
+        }
+        place = if along { p.at } else { here };
+    }
+    let done = p.done(cpu, ram, 0x8950_992c, 46)?;
+    ram.store(cpu.r[10], &place.to_le_bytes());
+    (cpu.r[11], cpu.r[12], cpu.r[13]) = (r11.cast_unsigned(), r12.cast_unsigned(), r13.cast_unsigned());
+    Some(done)
+}
+
+/// The square that is made of its edges, as `edge_saw` is: one edge up, one down.
+fn edge_square(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let mut s = wave(cpu, ram)?;
+    let k = Part::<0x44>::load(ram, 0x8950_62b0)?;
+    let m = Part::<0xc>::load(ram, 0x8950_64d0)?;
+    let tables = [k.i(4), k.i(8)].map(|at| Part::<4>::load(ram, at.cast_unsigned()).map(|p| p.i(0).cast_unsigned()));
+    let [Some(edges), Some(levels)] = tables else { return None };
+    let period = k.f(0xc) / (s.f(0) * k.f(0x10));
+    let lean = (1.0 - s.f(0xf8 - 0x70) * 2.0) * period;
+    let (up, down) = (period + lean, period - lean);
+    let narrow = if lean > 0.0 { down } else { up };
+    let wide = if narrow > k.f(0x14) {
+        k.f(0x14)
+    } else if k.f(0x18) > narrow {
+        k.f(0x18)
+    } else {
+        narrow
+    };
+    let mut sharp = k.f(0x1c) - k.f(0x20) / fma(wide, k.f(0x24), -1.0);
+    if k.f(0x28) > sharp {
+        sharp = k.f(0x28);
+    }
+    let near = k.f(0);
+    let scale = near / wide;
+    let along = sharp * k.f(0x2c) / scale;
+    let strong = sharp * k.f(0x30);
+    let (mut x, step) = (s.f(0x100 - 0x70) * scale, scale * k.f(0x18));
+    let (top, low) = (up * scale, -(down * scale));
+    let (top2, low2) = (top * 2.0, down * scale * k.f(0x38));
+    let keep = k.f(0x34) / (period * 2.0) + 1.0;
+    let (level, mut now) = (s.f(0x10), s.f(0x14));
+    let (left, mut click) = (s.f(0xfc - 0x70), s.f(0x104 - 0x70));
+    let (mut sum, mut falls) = (s.f(0x110 - 0x70), s.i(0x114 - 0x70) != 0);
+    // The edge at a place, as far as it is near.
+    let edge = |ram: &mut _, x: f32| -> Option<Option<f32>> {
+        if !(near > x && x + near > 0.0) {
+            return Some(None);
+        }
+        let at = x * along;
+        let whole = at as i32;
+        let pair = Part::<8>::load(ram, edges.wrapping_add((whole << 2).cast_unsigned()))?;
+        let high = Part::<4>::load(ram, levels.wrapping_add(((x as i32) << 2).cast_unsigned()))?;
+        let [a, b] = pair.floats(0);
+        Some(Some(fma(b - a, at - whole as f32, a) * high.f(0)))
+    };
+    let mut here = edge(ram, x)?;
+    let (mut out, mut ends) = ([0f32; 2 * STEP], 0);
+    for (i, out) in out.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+        if cpu.r[6] >> i & 1 != 0 {
+            (x, sum, falls) = (0.0, 0.0, false);
+        }
+        sum *= keep;
+        if falls {
+            if let Some(edge) = here {
+                sum -= edge * strong;
+            }
+            x += -step;
+            if low > x {
+                x = low2 - x;
+                falls = false;
+            }
+        } else {
+            if let Some(edge) = here {
+                sum = fma(edge, strong, sum);
+            }
+            x += step;
+            if x > top {
+                x = top2 - x;
+                falls = true;
+                ends |= 1 << i;
+            }
+        }
+        here = edge(ram, x)?;
+        *out = [(fma(sum, k.f(0x3c), click * m.f(0)) + k.f(0x40)) * now; 2];
+        click *= left;
+        now = fma(level - now, m.f(4), now);
+    }
+    let [to, narrow] = s.floats(0xf4 - 0x70);
+    s.put(0x14, now);
+    s.put(0xf8 - 0x70, fma(to - narrow, m.f(8), narrow));
+    s.put(0x100 - 0x70, x / scale);
+    s.put(0x104 - 0x70, click);
+    s.put(0x110 - 0x70, sum);
+    s.set(0x114 - 0x70, i32::from(falls));
+    played(cpu, ram, &s, &out, ends, 92)
+}
+
+/// A triangle with a corner that moves, cut off and bent over.
+fn cut_triangle(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let mut s = wave(cpu, ram)?;
+    let [stay, slowly, one, least, two]: [f32; 5] = Part::<0x14>::load(ram, 0x8950_8650)?.floats(0);
+    let [more, mut now] = s.floats(0x10);
+    let (left, mut click) = (s.f(0xfc - 0x70), s.f(0x104 - 0x70));
+    let [corner_more, mut corner, top_more, mut top] = s.floats(0xec - 0x70);
+    let mut x = s.f(0x100 - 0x70);
+    let mut seen = s.i(0x108 - 0x70);
+    let step = s.f(0x120 - 0x70);
+    let [steep_more, mut steep] = s.floats(0x150 - 0x70);
+    let (mut out, mut ends) = ([0f32; 2 * STEP], 0);
+    for (i, out) in out.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+        let anew = cpu.r[6] >> i & 1 != 0;
+        if anew {
+            x = 0.0;
+        }
+        let v = if anew || x > corner {
+            seen |= 1;
+            (x - corner) / (one - corner)
+        } else {
+            seen |= 2;
+            x / corner
+        };
+        x += step;
+        if seen == 3 {
+            ends |= 1 << i;
+            seen = 0;
+        }
+        let v = (top - (v + v - one).abs()) * steep;
+        let v = if v > one {
+            one
+        } else if least > v {
+            least
+        } else {
+            v
+        };
+        if !(one > x) {
+            x -= one;
+        }
+        *out = [(v * (two - v.abs()) + click) * now; 2];
+        corner = corner * slowly + corner_more;
+        top = top * slowly + top_more;
+        steep = steep * slowly + steep_more;
+        click *= left;
+        now = now * stay + more;
+    }
+    s.put(0x14, now);
+    s.put(0xf0 - 0x70, corner);
+    s.put(0xf8 - 0x70, top);
+    s.put(0x100 - 0x70, x);
+    s.put(0x104 - 0x70, click);
+    s.set(0x108 - 0x70, seen);
+    s.put(0x154 - 0x70, steep);
+    played(cpu, ram, &s, &out, ends, 74)
+}
+
+/// Overdrive and distortion: two stages that cut off, a low-pass filter before each, and one with resonance behind
+/// them. `BOTH` sides, or the left one for both. `r4` the state, `r5` the settings, `r7` the samples.
+fn overdrive<const BOTH: bool>(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let mut s = Part::<0xcc>::load(ram, cpu.r[4])?;
+    let k: [f32; 12] = Part::<0x30>::load(ram, 0x894f_f000)?.floats(0);
+    let to = Part::<4>::load(ram, cpu.r[5].wrapping_add(0x2c))?.f(0);
+    let mut x = in_place(cpu, ram, 7)?;
+    if overlap(x.at, 8 * STEP, s.at, 0xcc) {
+        return None;
+    }
+    let drive_by = (s.f(0xa4) - s.f(0xbc)) * s.f(0xc4);
+    let tone_by = (s.f(0xa8) - s.f(0xc0)) * s.f(0xc8);
+    let loud = fma(k[11], to - s.f(0x8c), s.f(0x8c));
+    s.put(0x8c, loud);
+    let (drives, tones) = (every_four(s.f(0xbc), drive_by), every_four(s.f(0xc0), tone_by));
+    // Two values, this one and the one between it and the last, cut off; the sum of them and of what was.
+    let stage = |now: f32, half: f32, was: f32, most: f32, least: f32| {
+        let (now, half) = (between(now, most, least), between(half, most, least));
+        (now, fma(now, k[2], half * k[3]) + was * k[2])
+    };
+    for side in 0..1 + usize::from(BOTH) {
+        let at = 0x1c + 0x38 * side;
+        let [mut low, mut was, mut cut, mut mid, mut low2, mut was2, mut cut2, mut a, mut b]: [f32; 9] = s.floats(at);
+        let mut out = [0f32; STEP];
+        in_halves(
+            |i| {
+                let v = x.f(8 * i + 4 * side) - low;
+                low = fma(v, k[4], low);
+                let drive = drives[i / 4];
+                let half = (v + was) * k[3] * drive;
+                was = v;
+                let y;
+                (cut, y) = stage(v * drive, half, cut, k[9], k[10]);
+                mid = fma(k[5], y - mid, mid);
+                mid
+            },
+            |i, mid| {
+                let v = mid - low2;
+                low2 = fma(v, k[6], low2);
+                let half = (v + was2) * k[3];
+                was2 = v;
+                let y;
+                (cut2, y) = stage(v, half, cut2, k[7], k[8]);
+                let tone = tones[i / 4];
+                b = fma(tone, a, b);
+                a = fma(tone, y - b - a, a);
+                out[i] = loud * b;
+            },
+        );
+        for (i, &y) in out.iter().enumerate() {
+            x.put(8 * i + 4 * side, y);
+            if !BOTH {
+                x.put(8 * i + 4, y);
+            }
+        }
+        s.put_all(at, &[low, was, cut, mid, low2, was2, cut2, a, b]);
+    }
+    let (drive, tone) = (drives[STEP / 4 - 1], tones[STEP / 4 - 1]);
+    s.put(0xbc, drive);
+    s.put(0xc0, tone);
+    s.store(ram);
+    x.store(ram);
+    Some(Done { pc: cpu.pr, steps: if BOTH { 5400 } else { 2750 } })
+}
+
+/// The oscillator that is the input: both its sides times the level. `r4` the output, `r5` the oscillator.
+fn from_outside(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let at = Part::<4>::load(ram, 0x8987_c7a0)?.i(0).cast_unsigned() & 0xdfff_ffff;
+    let glide = Part::<4>::load(ram, 0x8950_9830)?.f(0);
+    let x = Part::<{ 0x20 * STEP }>::load(ram, at)?;
+    let mut s = Part::<8>::load(ram, cpu.r[5].wrapping_add(0x80))?;
+    ram.load_some(cpu.r[4], &mut [0; 8 * STEP])?;
+    if overlap(cpu.r[4], 8 * STEP, s.at, 8) {
+        return None;
+    }
+    let [level, mut now] = s.floats(0);
+    let mut out = [0f32; 2 * STEP];
+    for (i, y) in out.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+        *y = [x.i(0x20 * i) as f32 * now, x.i(0x20 * i + 4) as f32 * now];
+        now = fma(level - now, glide, now);
+    }
+    s.put(4, now);
+    s.store(ram);
+    ram.store_floats(cpu.r[4], &out);
+    cpu.r[0] = 0x80;
+    Some(Done { pc: cpu.pr, steps: 530 })
+}
+
+/// From one wave to another: `r5` as much as it says at 0x28 of `r4`, `r6` the rest. `r7` the output.
+fn blend(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let much = Part::<4>::load(ram, cpu.r[4].wrapping_add(0x28))?.f(0);
+    let [a, b] = [5, 6].map(|r| Part::<{ STEP * 8 }>::load(ram, cpu.r[r]));
+    let (a, b) = (a?, b?);
+    ram.load_some(cpu.r[7], &mut [0; 8 * STEP])?;
+    if [5, 6].iter().any(|&r| cpu.r[r] != cpu.r[7] && overlap(cpu.r[r], 8 * STEP, cpu.r[7], 8 * STEP)) {
+        return None;
+    }
+    let rest = 1.0 - much;
+    let out: [f32; 2 * STEP] = std::array::from_fn(|i| fma(a.f(4 * i), much, b.f(4 * i) * rest));
+    ram.store_floats(cpu.r[7], &out);
+    Some(Done { pc: cpu.pr, steps: 490 })
+}
+
+/// Two halves of what each frame goes through, `first` and then `second`. The second half of a frame runs beside the
+/// first half of the next: each alone is one long chain of sums that wait for each other, and a small core that works
+/// in order does two such chains in little more than the time of one.
+#[inline(always)]
+fn in_halves<T: Copy>(mut first: impl FnMut(usize) -> T, mut second: impl FnMut(usize, T)) {
+    let mut between = first(0);
+    for i in 1..STEP {
+        let next = first(i);
+        second(i - 1, between);
+        between = next;
+    }
+    second(STEP - 1, between);
+}
+
+/// A value that goes up by `by` every four frames, as it is in each four.
+fn every_four(mut x: f32, by: f32) -> [f32; STEP / 4] {
+    std::array::from_fn(|_| {
+        x += by;
+        x
+    })
+}
+
+/// What an amplifier's stage makes of this value and the one before it, and of both together: a curve.
+#[inline(always)]
+fn amp_stage(k: &Part<0x54>, x: f32, was: f32, both: f32) -> f32 {
+    let half = k.f(0xc);
+    let x = fma(k.f(8), both, fma(was, half, x * half));
+    let square = x * x;
+    fma(x * square, k.f(0x40), fma(square, k.f(0x3c), x * k.f(0x38)))
+}
+
+/// The amplifiers that `two_stages` is not for, the tone `BETWEEN` their stages or before both. `r4` the state, `r5`
+/// the settings, `r6` the samples.
+fn amplifier<const BETWEEN: bool>(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let mut s = Part::<0xc8>::load(ram, cpu.r[4])?;
+    let numbers = if BETWEEN { 0x894f_7fa0 } else { 0x894f_84f0 };
+    let k = Part::<0x54>::load(ram, numbers)?;
+    let set = Part::<0x2c>::load(ram, cpu.r[5])?;
+    let mut frames = in_place(cpu, ram, 6)?;
+    ram.load_some(cpu.r[15].wrapping_add(0x14), &mut [0; 4])?;
+    if overlap(frames.at, 8 * STEP, s.at, 0xc8) {
+        return None;
+    }
+    let mut gain = s.f(0xbc);
+    let glide = (s.f(0xa4) - gain) * s.f(0xc4);
+    let soft = k.f(if BETWEEN { 0x4c } else { 0x50 });
+    for (at, to) in [(0x8c, 0x28), (0x90, 0x24), (0x94, 0x20), (0x98, 0x1c)] {
+        s.put(at, fma(soft, set.f(to) - s.f(at), s.f(at)));
+    }
+    let [loud, high_much, middle_much, low_much]: [f32; 4] = s.floats(0x8c);
+    let scale = k.f(4);
+    let limit = |x: f32| between(x, k.f(0x10), k.f(0x14));
+    let gains = every_four(gain, glide);
+    gain = gains[STEP / 4 - 1];
+    let [mut f0, mut f1, mut f2, mut f3, mut f4, mut f5, mut f6, mut f7, mut f8, mut f9]: [f32; 10] = s.floats(0x1c);
+    let mut out = [0f32; 2 * STEP];
+    let mut put = |i: usize, y: f32| {
+        let y = y * loud * k.f(0x2c);
+        out[2 * i] = y;
+        out[2 * i + 1] = y;
+    };
+    if BETWEEN {
+        in_halves(
+            |i| {
+                let x = frames.f(8 * i) * scale * gains[i / 4] - f0;
+                f0 = fma(k.f(0x18), x, f0);
+                let was = f1;
+                f1 = fma(k.f(0x1c), x - was, was);
+                let x = limit(k.f(0x48) * f1);
+                let y = amp_stage(&k, x, f2, limit(was + f1)) - f3;
+                f2 = x;
+                f3 = fma(k.f(0x24), y, f3);
+                (y, f3)
+            },
+            |i, (high, low)| {
+                let middle = low - f4;
+                f4 = fma(k.f(0x28), middle, f4);
+                let y = fma(f4, low_much, fma(middle, middle_much, high * high_much));
+                let both = limit((y + f5) * k.f(0x34));
+                f5 = y;
+                let x = limit(y * k.f(0x30));
+                let y = amp_stage(&k, x, f6, both) - f7;
+                f6 = x;
+                f7 = fma(k.f(0x20), y, f7);
+                put(i, y);
+            },
+        );
+    } else {
+        in_halves(
+            |i| {
+                let x = frames.f(8 * i) * scale * gains[i / 4] - f0;
+                f0 = fma(k.f(0x18), x, f0);
+                let x = x - f1;
+                f1 = fma(k.f(0x24), x, f1);
+                let middle = f1 - f2;
+                f2 = fma(k.f(0x28), middle, f2);
+                let y = fma(f2, low_much, fma(middle, middle_much, x * high_much));
+                let both = limit(f3 + y);
+                f3 = y;
+                let x = limit(y * k.f(0x48));
+                let y = amp_stage(&k, x, f4, both);
+                f4 = x;
+                y
+            },
+            |i, y| {
+                let y = y - f5;
+                f5 = fma(k.f(0x20), y, f5);
+                let both = limit((f6 + y) * k.f(0x34));
+                f6 = y;
+                // The OS forgets to multiply with the sound here: the factor itself goes into the stage.
+                let x = limit(k.f(0x30));
+                let y = amp_stage(&k, x, f7, both) - f8;
+                f7 = x;
+                f8 = fma(k.f(0x1c), y, f8);
+                let y = f8 - f9;
+                f9 = fma(k.f(0x4c), y, f9);
+                put(i, y);
+            },
+        );
+    }
+    let f = [f0, f1, f2, f3, f4, f5, f6, f7, f8, f9];
+    frames.put_all(0, &out);
+    s.put(0xbc, gain);
+    s.put_all(0x1c, &f[..if BETWEEN { 8 } else { 10 }]);
+    s.store(ram);
+    frames.store(ram);
+    ram.store(cpu.r[15].wrapping_add(0x14), &glide.to_bits().to_le_bytes());
+    // The one who called took care of these.
+    (cpu.r[13], cpu.r[14]) = (STEP as u32, numbers);
+    Some(Done { pc: cpu.pr, steps: if BETWEEN { 4200 } else { 4700 } })
+}
+
+/// Distortion: a stage that cuts off, two low-pass filters before it, and one with resonance behind. `BOTH` sides, or
+/// the left one for both. The registers are those of `overdrive`.
+fn distortion<const BOTH: bool>(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let mut s = Part::<0xcc>::load(ram, cpu.r[4])?;
+    let k: [f32; 9] = Part::<0x24>::load(ram, if BOTH { 0x894f_c870 } else { 0x894f_c600 })?.floats(0);
+    let to = Part::<4>::load(ram, cpu.r[5].wrapping_add(0x2c))?.f(0);
+    let mut x = in_place(cpu, ram, 7)?;
+    if overlap(x.at, 8 * STEP, s.at, 0xcc) {
+        return None;
+    }
+    let drive_by = (s.f(0xa4) - s.f(0xbc)) * s.f(0xc4);
+    let tone_by = (s.f(0xa8) - s.f(0xc0)) * s.f(0xc8);
+    let loud = fma(k[8], to - s.f(0x8c), s.f(0x8c));
+    s.put(0x8c, loud);
+    let limit = |x: f32| between(x, k[5], k[6]);
+    let (mut drive, mut tone) = (0.0, 0.0);
+    for side in 0..1 + usize::from(BOTH) {
+        (drive, tone) = (s.f(0xbc), s.f(0xc0));
+        let at = 0x1c + 0x38 * side;
+        let [mut low, mut low2, mut cut, mut a, mut b]: [f32; 5] = s.floats(at);
+        for i in 0..STEP {
+            if i % 4 == 0 {
+                drive += drive_by;
+                tone += tone_by;
+            }
+            let v = x.f(8 * i + 4 * side) - low;
+            low = fma(v, k[3], low);
+            let was = low2;
+            low2 = fma(v - was, k[4], was);
+            let (now, half) = (limit(low2 * drive), limit((was + low2) * k[7] * drive));
+            let y = fma(now, k[2], half * k[7]) + cut * k[2];
+            cut = now;
+            b = fma(tone, a, b);
+            a = fma(tone, y - a - b, a);
+            let y = b * loud;
+            x.put(8 * i + 4 * side, y);
+            if !BOTH {
+                x.put(8 * i + 4, y);
+            }
+        }
+        s.put_all(at, &[low, low2, cut, a, b]);
+    }
+    s.put(0xbc, drive);
+    s.put(0xc0, tone);
+    s.store(ram);
+    x.store(ram);
+    Some(Done { pc: cpu.pr, steps: if BOTH { 2900 } else { 1500 } })
+}
+
 
 /// The filter of four poles, each `KIND` with another sum of them as its output: one channel on both sides, in
 /// place. Cutoff and resonance glide every four samples.
@@ -3608,7 +5588,8 @@ pub(crate) fn check(cpu: &mut Cpu, board: &mut Board) -> Option<Checked> {
     }
     // Those that give a value back, or two.
     let given: &[usize] = match pc {
-        0x8950_7520 | 0x8947_d310 | 0x894e_6fc0 | 0x894d_96d0 | 0x8936_e360 | 0x8932_20c0 | 0x8952_fedc => &[0],
+        0x8950_7520 | 0x8947_d310 | 0x894e_6fc0 | 0x894d_96d0 | 0x8936_e360 | 0x8932_20c0 | 0x8952_fedc | 0x8950_4a40 => &[0],
+        0x8950_8c20 | 0x8950_8db0 | 0x8950_9030 | 0x8950_94c0 | 0x8950_8800 | 0x8950_8aa0 | 0x8950_8f30 | 0x8950_9230 | 0x8950_9680 | 0x8950_8960 | 0x8950_9360 | 0x8950_8670 | 0x8950_81f0 | 0x8950_63f0 | 0x8950_60e0 | 0x8950_8540 | 0x8950_97d0 => &[0],
         0x8952_f3fc => &[0, 1],
         _ => &[],
     };

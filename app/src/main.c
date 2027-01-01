@@ -203,11 +203,12 @@ static void process(const float *in, float *out, int frames, int have_input, voi
     ua_block_time(&t0, &npf);
     int n = midi_poll_block(ev, at, 64, t0, npf, frames);
     static float buzz[2 * 4096];
-    float loud = powf(10.f, (float)-(atomic_load(&test_voice) - 1) / 20.f); /* 1: full, 41: 40 dB less */
-    if (atomic_load(&test_voice) && frames <= 4096) {
+    int voice = atomic_load(&test_voice), right = voice < 0;
+    float loud = powf(10.f, (float)-(abs(voice) - 1) / 20.f); /* 1: full, 41: 40 dB less */
+    if (voice && frames <= 4096) {
         static unsigned phase;
         for (int i = 0; i < frames; i++, phase = (phase + 1) % 401)
-            buzz[2 * i] = (0.5f - (float)phase / 401.f) * loud; /* on the left alone, as a microphone is */
+            buzz[2 * i + right] = (0.5f - (float)phase / 401.f) * loud, buzz[2 * i + !right] = 0.f; /* on one side, as a microphone is */
         in = buzz, have_input = 1;
     }
     static float level[2 * 4096];
@@ -1363,7 +1364,7 @@ static void draw_pen(void)
 
 static float mic_peak; /* the loudest input since the last line of the log */
 
-/* what is heard of the microphone, for VC-2 */
+/* what is heard of the audio input: what VC-2 or a V-Synth patch with EXT IN plays */
 static void mic_says(char *out, int n, int have)
 {
     static float shown;
@@ -1374,11 +1375,11 @@ static void mic_says(char *out, int n, int have)
         mic_peak = SDL_max(mic_peak, shown);
     }
     if (!have && !atomic_load(&test_voice))
-        snprintf(out, (size_t)n, "MIC: no audio input");
+        snprintf(out, (size_t)n, "INPUT: none");
     else if (shown < 0.0001f)
-        snprintf(out, (size_t)n, "MIC: silent");
+        snprintf(out, (size_t)n, "INPUT: silent");
     else
-        snprintf(out, (size_t)n, "MIC %.0f dB  gain +%.0f", (double)(20.f * log10f(shown)),
+        snprintf(out, (size_t)n, "INPUT %.0f dB  gain +%.0f", (double)(20.f * log10f(shown)),
                  (double)(20.f * log10f(SDL_max(1.f, atomic_load(&in_gain_is)))));
 }
 
@@ -1413,8 +1414,8 @@ static void synth_log(void)
 static int strip_drawn; /* what is in ui is the status line's last picture */
 static void draw_strip(void)
 {
-    static char shown[160 + sizeof toast];
-    char r[96] = "", now[sizeof shown], mic[64] = "";
+    static char shown[192 + sizeof toast];
+    char r[96] = "", now[sizeof shown], mic[96] = "";
     int saying = SDL_GetTicks() < toast_until, hot = 0;
     if (vxt && state == VXT_READY) {
         VxtStats s;
@@ -1424,8 +1425,10 @@ static void draw_strip(void)
         snprintf(r, sizeof r, "%s%s  %d%%  drops %u", keys_on() ? "KEYS  " : "", u.out_name[0] ? "" : "NO OUTPUT", s.load,
                  s.dropouts);
         hot = s.load > 85;
-        if (set.system == VXT_VC2)
+        if (set.system == VXT_VC2 || u.have_input || atomic_load(&test_voice))
             mic_says(mic, sizeof mic, u.have_input);
+        if (set.system != VXT_VC2)
+            snprintf(mic + strlen(mic), sizeof mic - strlen(mic), "%sMENU: samples, cards, quit", mic[0] ? "     " : "");
     }
     snprintf(now, sizeof now, "%s\n%s\n%d%s", r, mic, saying ? 1 + toast_bad : 0, saying ? toast : "");
     if (strip_drawn && !strcmp(now, shown))
@@ -1563,7 +1566,8 @@ static void list_repeat(void)
 
 /* ================================================================ tests */
 /* VX_TEST: a file of what to do and when, in milliseconds after the synth is ready: "<ms> press <button name>",
- * "<ms> release <button name>", "<ms> voice <0|1..>" (a buzz as the audio input), "<ms> stick <0|1> <x> <y>", "<ms> shot <file.bmp>", "<ms> quit" */
+ * "<ms> release <button name>", "<ms> voice <0|1..>" (a buzz as the audio input's left side; below 0: its right), "<ms> stick <0|1> <x> <y>",
+ * "<ms> touch <x> <y>" and "<ms> lift" on the synth's screen, "<ms> midi <3 bytes>", "<ms> shot <file.bmp>", "<ms> quit" */
 static FILE *test;
 static long test_at = -1;
 static char test_do[300];
@@ -1600,6 +1604,13 @@ static void test_tick(int full)
         float x, y;
         if (!strcmp(what, "stick") && sscanf(arg, "%d %f %f", &i, &x, &y) == 3 && (i == 0 || i == 1))
             sx[i] = x, sy[i] = y;
+        int a, b, c;
+        if (vxt && !strcmp(what, "touch") && sscanf(arg, "%d %d", &a, &b) == 2)
+            vxt_touch(vxt, a, b, 1);
+        if (vxt && !strcmp(what, "lift"))
+            vxt_touch(vxt, 0, 0, 0);
+        if (!strcmp(what, "midi") && sscanf(arg, "%i %i %i", &a, &b, &c) == 3)
+            ui_midi(a, b, c);
         if (!strcmp(what, "shot")) {
             SDL_Surface *s = SDL_CreateRGBSurfaceWithFormat(0, W, H, 32, SDL_PIXELFORMAT_ARGB8888);
             present(full);
