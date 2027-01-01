@@ -26,7 +26,7 @@ use super::regmap::Gr;
 use super::{lower_fp, lower_mem};
 use crate::Key;
 use crate::discover::StepInfo;
-use crate::inline::{Mode, Plan, branch_target, plan};
+use crate::inline::{Mode, Plan, branch_target, other_bank, plan};
 
 /// The plan of `step` under `key` when this backend emits it inline: `inline::plan`'s, when
 /// [`lowered`] accepts every instruction in it (the branch and its slot). `None` sends the step to
@@ -118,7 +118,7 @@ pub(crate) fn simple(e: &mut impl Emit, op: Op, raw: u16, pc: u32, mode: Mode) {
     let t = V::G(Gr::T);
     let pr = V::G(Gr::Pr);
     match op {
-        Op::Nop => {}
+        Op::Nop | Op::Ocbi | Op::Ocbp | Op::Ocbwb => {}
         Op::MovRR => mov(e, rn, rm),
         Op::MovI => e.mov(rn, V::Imm(s8imm(raw))),
         Op::Mova => e.mov(r0, V::Imm((pc & !3).wrapping_add(4).wrapping_add(u8imm(raw) * 4))),
@@ -297,6 +297,8 @@ pub(crate) fn simple(e: &mut impl Emit, op: Op, raw: u16, pc: u32, mode: Mode) {
         }
         Op::LdsMach => store_cpu(e, MACH, rn),
         Op::LdsMacl => store_cpu(e, MACL, rn),
+        Op::LdcBank => store_cpu(e, other_bank(raw), rn),
+        Op::StcBank => load_cpu(e, rn, other_bank(raw)),
         Op::LdsPr => mov(e, pr, rn),
         Op::StsMach => load_cpu(e, rn, MACH),
         Op::StsMacl => load_cpu(e, rn, MACL),

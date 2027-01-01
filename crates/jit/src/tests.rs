@@ -5134,7 +5134,7 @@ fn pool_constants_feed_addresses_and_jsr_targets_in_regions() {
     }
 }
 
-/// A helper step whose footprint is R1 alone (OCBI @R1) saves and reloads only R1 and the
+/// A helper step whose footprint is R1 alone (PREF @R1) saves and reloads only R1 and the
 /// caller-saved pinned registers: the code is shorter than with every pinned register saved, and
 /// the run equals the interpreter's for random register contents, T and FR included.
 #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
@@ -5143,7 +5143,7 @@ fn hand_helper_call_saves_only_the_footprint() {
     use crate::hand::NO_NARROW;
 
     let code = vec![
-        0x0193, // ocbi @r1              0x10000
+        0x0183, // pref @r1              0x10000
         0x304C, // add r4,r0             0x10002
         0x3EFC, // add r15,r14           0x10004
         0x0529, // movt r5               0x10006

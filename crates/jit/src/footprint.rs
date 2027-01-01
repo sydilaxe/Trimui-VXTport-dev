@@ -261,7 +261,8 @@ fn table(op: Op, raw: u16, key: Key) -> (Footprint, bool) {
         Op::Ocbi | Op::Ocbp | Op::Ocbwb | Op::Pref => (rn, 0, false),
         Op::LdcSr => (rn | BANK, BANK | t, false),
         Op::LdcGbr | Op::LdcVbr | Op::LdcSsr | Op::LdcSpc | Op::LdcDbr => (rn, 0, false),
-        Op::LdcBank => (rn, BANK, false),
+        // The other bank is always in memory.
+        Op::LdcBank => (rn, 0, false),
         Op::LdcLSr => (rn | BANK, rn | BANK | t, true),
         Op::LdcLGbr | Op::LdcLVbr | Op::LdcLSsr | Op::LdcLSpc | Op::LdcLDbr => (rn, rn, true),
         Op::LdcLBank => (rn | BANK, rn | BANK, true),
