@@ -17,6 +17,7 @@ use sh4::{Bus, Cpu};
 
 use crate::board::Board;
 
+mod control;
 mod grains;
 mod stereo;
 mod unpack;
@@ -37,6 +38,14 @@ pub(crate) trait Ram {
     /// At most a page.
     fn store<const N: usize>(&mut self, at: u32, bytes: &[u8; N]);
     fn store_some(&mut self, at: u32, bytes: &[u8]);
+    /// Lets `fill` change `len` bytes at `at` where they are.
+    fn fill(&mut self, at: u32, len: usize, fill: impl FnOnce(&mut [u8])) -> Option<()> {
+        let mut bytes = vec![0; len];
+        self.load_some(at, &mut bytes)?;
+        fill(&mut bytes);
+        self.store_some(at, &bytes);
+        Some(())
+    }
     /// Whether the picture that the display shows has `len` bytes at `at`, for [`Ram::show`].
     fn shows(&self, _at: u32, _len: usize) -> bool {
         false
@@ -78,6 +87,10 @@ impl Ram for Board {
     #[inline(always)]
     fn store_some(&mut self, at: u32, bytes: &[u8]) {
         self.put(at & PHYS, bytes);
+    }
+    #[inline(always)]
+    fn fill(&mut self, at: u32, len: usize, fill: impl FnOnce(&mut [u8])) -> Option<()> {
+        self.fill_ram(at & PHYS, len, fill)
     }
     fn shows(&self, at: u32, len: usize) -> bool {
         self.picture_index(at & PHYS, len).is_some()
@@ -140,7 +153,7 @@ const BANDS: [(u32, u32, u64); 3] = [
     (TAPS, 0x600, 0x59bb_9c54_9be5_6711),
 ];
 
-const ROUTINES: [Entry; 177] = [
+const ROUTINES: [Entry; 211] = [
     Entry { pc: 0x894f_5720, code: &[(0x894f_5720, 0x138, 0x3190_6dcb_1686_f5aa)] },
     Entry {
         pc: 0x8950_7520,
@@ -531,6 +544,40 @@ const ROUTINES: [Entry; 177] = [
     Entry { pc: 0x893e_f7ea, code: &[(0x893e_f7ea, 0x86, 0x9c4c_8ecd_a61b_b24e), (0x893e_f8bc, 0x8, 0x559d_977c_19b4_0bd1), (0x893e_f8d0, 0x10e, 0xc119_661f_358c_34ea), (0x893e_fb70, 0x30, 0x22c2_bb94_c8b2_1322)] },
     Entry { pc: 0x893f_2a40, code: &[(0x893f_2a40, 0x9a, 0xea87_8a9d_dd63_6391), (0x893f_2cbc, 0x8, 0xb440_9480_a4f7_533f), (0x893e_fa00, 0x10, 0xdf52_5118_76df_2f86), (0x893e_fba0, 0x4, 0xab20_e075_d9b4_0253)] },
     Entry { pc: 0x8937_1d50, code: &[(0x8937_1d50, 0xb4, 0x1902_94ff_8134_25d0), (0x8937_1e70, 0xc, 0x65bc_0203_df42_90f8)] },
+    Entry { pc: 0x893e_fd20, code: &[(0x893e_fd20, 0x82, 0x7fdf_5734_ba78_4f1d)] },
+    Entry { pc: 0x893e_fdb0, code: &[(0x893e_fdb0, 0x82, 0x9589_0b02_6070_08d5)] },
+    Entry { pc: 0x893e_ff90, code: &[(0x893e_ff90, 0xea, 0xa47c_e3e1_8eef_b701)] },
+    Entry { pc: 0x893f_0080, code: &[(0x893f_0080, 0xd6, 0x802c_7c9c_4619_5ce0)] },
+    Entry { pc: 0x893f_0160, code: &[(0x893f_0160, 0xd6, 0xbedc_536d_1390_ba28)] },
+    Entry { pc: 0x893e_fe40, code: &[(0x893e_fe40, 0x9e, 0x816f_e8da_3eb5_a5ee)] },
+    Entry { pc: 0x893e_fef0, code: &[(0x893e_fef0, 0x98, 0xb5fe_166a_6460_3bc0)] },
+    Entry { pc: 0x893f_0240, code: &[(0x893f_0240, 0x10a, 0x4663_1700_fc6d_107b)] },
+    Entry { pc: 0x893f_0350, code: &[(0x893f_0350, 0xfe, 0xa073_e941_f720_ab73)] },
+    Entry { pc: 0x893e_da06, code: &[(0x893e_da06, 0x28, 0x5dd1_7fc8_f456_bc22)] },
+    Entry { pc: 0x893e_dc1c, code: &[(0x893e_dc1c, 0x28, 0x6de9_296c_ec19_df02)] },
+    Entry { pc: 0x893e_dd34, code: &[(0x893e_dd34, 0x9a, 0xd1e6_7f6d_ed9d_ac69), (0x893e_de34, 0x1c, 0x18e2_f391_7ea9_31a7)] },
+    Entry { pc: 0x8939_6200, code: &[(0x8939_6200, 0x6c, 0x146b_6961_a5ab_4a41), (0x8939_643c, 0x8, 0x712a_23b1_9a8c_d332)] },
+    Entry { pc: 0x8939_6300, code: &[(0x8939_6300, 0xe4, 0x4f51_c2ba_0685_7cff), (0x8939_6440, 0x4, 0xb636_01ad_cb33_4c52), (0x8939_644c, 0x10, 0x0459_8e40_7058_3214)] },
+    Entry { pc: 0x8939_6194, code: &[(0x8939_6194, 0x3e, 0x2d1d_4d2e_331d_a432)] },
+    Entry { pc: 0x893b_186e, code: &[(0x893b_186e, 0x2c, 0x2dd0_d343_7e32_4449)] },
+    Entry { pc: 0x893b_1b7c, code: &[(0x893b_1b7c, 0x3a, 0x9c5f_d0bc_1bce_9fe6)] },
+    Entry { pc: 0x893b_1b10, code: &[(0x893b_1b10, 0x2a, 0x3dd1_f4da_d662_735a)] },
+    Entry { pc: 0x893e_d0f2, code: &[(0x893e_d0f2, 0x14c, 0x3d66_feff_6bd3_1649)] },
+    Entry { pc: 0x893e_e2e4, code: &[(0x893e_e2e4, 0x40, 0x8298_657d_a588_1c7d)] },
+    Entry { pc: 0x893f_1fbc, code: &[(0x893f_1fbc, 0x1b2, 0xa32e_754d_1170_d824), (0x893e_ddf0, 0xa, 0x6072_a544_d583_63f2), (0x893f_21d8, 0x4, 0xe3bf_1237_42f2_fca3), (0x893e_de40, 0x4, 0x1192_7d17_07c4_d5c0)] },
+    Entry { pc: 0x894d_f240, code: &[(0x894d_eb20, 0x9c0, 0xd625_3da0_016c_cd37), (0x894e_71c0, 0x152, 0xaa18_d47d_7d9b_a82b), (0x894e_73c0, 0x160, 0xdc2d_01de_cd70_5c5d), (0x894e_75d0, 0x4b0, 0x10c0_3853_bc26_fa46), (0x894d_96d0, 0x7a, 0x310a_7ca6_d013_e1ed), (0x894d_f760, 0x114, 0x7817_d6ec_3b62_4c8a), (0x894e_6a90, 0x618, 0xb805_62c5_ba7c_ad8e), (0x8953_1c80, 0x14a, 0x2192_2e4a_96de_f21f), (0x8953_1a28, 0x11c, 0xe10b_d0cd_d8e4_5912), (0x8953_1b78, 0xce, 0xd49e_d464_3714_2599), (0x8953_2ea8, 0x7e, 0x683f_e9a0_d43a_10be), (0x8952_ff9c, 0x32, 0x6ebf_e878_19cc_47d9)] },
+    Entry { pc: 0x894f_5cc0, code: &[(0x894f_5cc0, 0x4a, 0x384b_d903_0c50_d006), (0x894f_0080, 0xa8, 0x0d13_cb45_b4d7_104d), (0x894e_f520, 0x1aa, 0xb4b7_01d0_4daa_c214), (0x8801_04e0, 0x14a, 0x5ac6_9b37_a3f8_b180), (0x8801_06c0, 0x13a, 0x8707_ab48_a059_796e)] },
+    Entry { pc: 0x894e_bb10, code: &[(0x894e_bb10, 0x2c, 0x3266_9052_b648_6d16), (0x894e_bba4, 0x4, 0x2570_0f7c_2188_96a1), (0x894e_bbb8, 0x4, 0x28df_19aa_a5ee_627c), (0x894d_f600, 0x4c, 0xbfee_54e3_8960_097f), (0x894d_f730, 0x4, 0x5f87_6ca2_17b1_ca13), (0x894e_0480, 0x4a, 0x321e_c514_3851_2c9b), (0x894e_0504, 0x4, 0xa04e_b00f_ce1b_01f5)] },
+    Entry { pc: 0x894e_bc46, code: &[(0x894e_bc46, 0x52, 0x03e2_37d9_50bc_60d9), (0x894e_bd3c, 0x4, 0x3742_3217_ade1_c4d1), (0x894e_bd44, 0x4, 0x2581_dc45_9547_bb4c), (0x894d_f650, 0x4, 0x9e91_1328_46b8_8eed), (0x894e_0010, 0x38e, 0x7793_d8ef_d9bd_a133), (0x894e_04d0, 0x4, 0x4249_4976_1c50_25f4), (0x894e_7320, 0xa0, 0x3d50_239d_662a_0ae5), (0x894e_7520, 0xa8, 0x7b0b_fb30_8456_adb0), (0x894d_eb20, 0x9c0, 0xd625_3da0_016c_cd37), (0x894e_71c0, 0x152, 0xaa18_d47d_7d9b_a82b), (0x894e_73c0, 0x160, 0xdc2d_01de_cd70_5c5d), (0x894e_75d0, 0x4b0, 0x10c0_3853_bc26_fa46), (0x894d_96d0, 0x7a, 0x310a_7ca6_d013_e1ed), (0x894d_f760, 0x114, 0x7817_d6ec_3b62_4c8a), (0x894e_6a90, 0x618, 0xb805_62c5_ba7c_ad8e), (0x8953_1c80, 0x14a, 0x2192_2e4a_96de_f21f), (0x8953_1a28, 0x11c, 0xe10b_d0cd_d8e4_5912), (0x8953_1b78, 0xce, 0xd49e_d464_3714_2599), (0x8953_2ea8, 0x7e, 0x683f_e9a0_d43a_10be), (0x8952_ff9c, 0x32, 0x6ebf_e878_19cc_47d9)] },
+    Entry { pc: 0x894d_ba9c, code: &[(0x894d_ba9c, 0x4c, 0x0d26_ea01_59ed_ee49), (0x894d_bbe8, 0x4, 0x8017_9fc0_f5f9_12d1), (0x894d_bbf4, 0x4, 0x453b_bb0e_a231_15a1), (0x894f_5cc0, 0x4a, 0x384b_d903_0c50_d006), (0x894f_0080, 0xa8, 0x0d13_cb45_b4d7_104d), (0x894e_f520, 0x1aa, 0xb4b7_01d0_4daa_c214), (0x894f_5c70, 0x4a, 0xd234_3d7d_cf26_d3a9), (0x894f_0f40, 0x82, 0x9bec_2a08_5c60_cefd), (0x894f_0560, 0x66, 0x68df_119f_4086_ea6f), (0x8983_3f34, 0x24, 0x49e2_cfb1_bebd_6886), (0x8801_04e0, 0x14a, 0x5ac6_9b37_a3f8_b180), (0x8801_06c0, 0x13a, 0x8707_ab48_a059_796e)] },
+    Entry { pc: 0x893b_26a8, code: &[(0x893b_26a8, 0x26, 0x94c7_4bcf_1542_dd24)] },
+    Entry { pc: 0x8935_ae70, code: &[(0x8935_ae70, 0x9c, 0x2505_85e5_65fa_597d)] },
+    Entry { pc: 0x893e_4600, code: &[(0x893e_4600, 0x6c, 0x0ff4_e3d1_e934_64ee), (0x893e_4670, 0x4, 0x4d25_497f_9dcd_c77e)] },
+    Entry { pc: 0x893e_e368, code: &[(0x893e_e360, 0x70, 0x437d_5443_dc23_2f8a), (0x893e_e42c, 0x3c, 0x1e57_326d_f700_69d1), (0x893e_e470, 0x12, 0x12a0_ed7b_6be0_e5ce), (0x893e_e3e4, 0x4, 0xca34_e948_3721_6a2e)] },
+    Entry { pc: 0x893e_e498, code: &[(0x893e_e498, 0x1c, 0xdf78_f34a_8a02_5e97)] },
+    Entry { pc: 0x893e_d7ba, code: &[(0x893e_d7ba, 0xa8, 0xf8d8_86ab_d5fe_20ce), (0x893e_d8b0, 0x2c, 0x39f8_6958_8d95_f632)] },
+    Entry { pc: 0x893c_6894, code: &[(0x893c_6894, 0xa2, 0xd485_82b5_dbee_c639)] },
+    Entry { pc: 0x893c_644c, code: &[(0x893c_644c, 0x98, 0x3d32_497c_0865_09f9)] },
     Entry { pc: 0x894d_fac0, code: &[(0x894d_fac0, 0x4c, 0x79df_5e92_25af_f311), (0x894d_fe10, 0x80, 0xdf59_0679_f77e_8706)] },
     Entry { pc: 0x894e_6330, code: &[(0x894e_6330, 0x80, 0xfd4c_7b7a_f881_33fd), (0x894d_fe10, 0x80, 0xdf59_0679_f77e_8706)] },
     Entry { pc: 0x894e_0670, code: &[(0x894e_0670, 0x60, 0x6862_d938_2763_cd3b), (0x894d_fe10, 0x80, 0xdf59_0679_f77e_8706)] },
@@ -548,10 +595,10 @@ const ROUTINES: [Entry; 177] = [
 ];
 
 /// The places in [`ROUTINES`] of the starts of [`unpack`]'s sections and of where they return to.
-const SECTION_STARTS: usize = 163;
-const SECTION_ENDS: usize = 169;
-const TONE_START: usize = 175;
-const TONE_STOP: usize = 176;
+const SECTION_STARTS: usize = 197;
+const SECTION_ENDS: usize = 203;
+const TONE_START: usize = 209;
+const TONE_STOP: usize = 210;
 
 /// The clock moves on by this share of the steps.
 const COST: u64 = 4;
@@ -572,12 +619,12 @@ pub(crate) const PCS: [u32; ROUTINES.len()] = {
 
 /// Which of [`SLOTS`] is for `pc`. The factor is one that gives each of [`PCS`] its own.
 const fn slot(pc: u32) -> usize {
-    (pc.wrapping_mul(0x3961_2331) >> 22) as usize
+    (pc.wrapping_mul(0x6468_1a07) >> 21) as usize
 }
 
 /// The numbers of the routines by [`slot`]; 255 for none.
-static SLOTS: [u8; 1024] = {
-    let mut slots = [255; 1024];
+static SLOTS: [u8; 2048] = {
+    let mut slots = [255; 2048];
     let mut i = 0;
     while i < PCS.len() {
         assert!(slots[slot(PCS[i])] == 255, "two places have one slot: choose another factor");
@@ -609,7 +656,7 @@ impl Known {
             return None;
         }
         // Single precision, one word a move (two in some), and denormals are zero, as the voices run.
-        let moves = if grains::WIDE.contains(&cpu.pc) { 0x0010_0000 } else { 0 };
+        let moves = if grains::WIDE.contains(&cpu.pc) || cpu.pc == vc2::WIDE { 0x0010_0000 } else { 0 };
         if cpu.fpscr & 0x001c_0000 != 0x0004_0000 | moves {
             return None;
         }
@@ -794,6 +841,40 @@ fn work(i: usize, cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
         160 => vc2::loud_bands(cpu, ram),
         161 => vc2::sound_frame(cpu, ram),
         162 => hold_drawing(cpu, ram),
+        163 => vc2::halve::<1, 16, false>(cpu, ram),
+        164 => vc2::halve::<1, 8, false>(cpu, ram),
+        165 => vc2::halve::<2, 16, true>(cpu, ram),
+        166 => vc2::halve::<2, 16, false>(cpu, ram),
+        167 => vc2::halve::<2, 8, false>(cpu, ram),
+        168 => vc2::double::<1, 16, 8>(cpu, ram),
+        169 => vc2::double::<1, 8, 7>(cpu, ram),
+        170 => vc2::double::<2, 16, 8>(cpu, ram),
+        171 => vc2::double::<2, 8, 7>(cpu, ram),
+        172 => vc2::loudness_of_sound(cpu, ram),
+        173 => vc2::loudness_of_voice(cpu, ram),
+        174 => vc2::loudest(cpu, ram),
+        175 => vc2::whole(cpu, ram),
+        176 => vc2::hand_over(cpu, ram),
+        177 => vc2::take_over(cpu, ram),
+        178 => vc2::inputs(cpu, ram),
+        179 => vc2::levels(cpu, ram),
+        180 => vc2::numbers_only(cpu, ram),
+        181 => vc2::height(cpu, ram),
+        182 => vc2::follow(cpu, ram),
+        183 => vc2::shares(cpu, ram),
+        184 => control::envelope(cpu, ram),
+        185 => control::hand_envelope(cpu, ram),
+        186 => control::settings_of_all(cpu, ram),
+        187 => control::envelopes_and_lfos(cpu, ram),
+        188 => control::give_all(cpu, ram),
+        189 => vc2::mixed_in(cpu, ram),
+        190 => vc2::meters(cpu, ram),
+        191 => vc2::two_in_one(cpu, ram),
+        192 => vc2::through_zero(cpu, ram),
+        193 => vc2::wide_ways(cpu, ram),
+        194 => vc2::with_echoes(cpu, ram),
+        195 => vc2::played::<2>(cpu, ram),
+        196 => vc2::played::<1>(cpu, ram),
         _ => None,
     }
 }

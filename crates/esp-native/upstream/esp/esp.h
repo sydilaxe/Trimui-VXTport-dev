@@ -21,6 +21,7 @@
 #include "custom_chips/jitCompileWorker.h"
 
 #include <memory>
+#include <vector>
 
 namespace esp
 {
@@ -141,6 +142,25 @@ namespace esp
 			return 0;
 		}
 
+		// esp-native: no frame ran; the next one has nothing to go on from.
+		void leaveSteady() { m_steady = false; }
+		// esp-native: whether the next frame of `clocks` clocks, if the program stays as it is, finds its kernel. Asks
+		// for the compile if nobody did. A program that cannot be compiled counts as ready: it is interpreted.
+		bool prepare(uint32_t clocks)
+		{
+			if (m_engine != Engine::Jit || CompileMode == chips::JitCompile::None)
+				return true;
+			adoptCompile(clocks);
+			const auto key = compileKey(clocks);
+			if (!m_compiled || !(m_compiled->key == key))
+				requestCompile(key, clocks);
+			if (!m_compiled || !(m_compiled->key == key))
+				return false;
+			m_seenStructure = key.structure;
+			m_quietFrames = kSettleFrames;
+			return true;
+		}
+
 		// Board I/O on the shared image.
 		void writeGRAM(int32_t value, uint8_t offset)
 		{
@@ -181,6 +201,7 @@ namespace esp
 	private:
 		static constexpr chips::JitCompile CompileMode = CHIPS_JIT_ASMJIT ? chips::JitCompile::Worker : chips::JitCompile::None;
 		static constexpr unsigned kSettleFrames = 64;
+		static constexpr size_t kKept = 64;
 
 		// A kernel is a pure function of its key: coefficients and addresses are read live.
 		struct CompileKey
@@ -200,6 +221,7 @@ namespace esp
 		struct Compiled
 		{
 			CompileKey key;
+			std::vector<uint32_t> program;	// what the kernel was made from: see programOf
 			KernelFn kernel = nullptr;
 			~Compiled();
 		};
@@ -213,6 +235,7 @@ namespace esp
 		Engine m_engine;
 		Statistics m_stats;
 		CompiledPtr m_compiled;
+		std::vector<CompiledPtr> m_kept;	// kernels of earlier programs, the last used at the end
 		CompileKey m_requestedKey;
 		uint64_t m_seenStructure = ~0ull;
 		unsigned m_quietFrames = 0;
@@ -289,9 +312,62 @@ namespace esp
 			++m_stats.interpreted;
 		}
 
+		// The parts of the program words that code is made from, without the zero words at the end of each core.
+		std::vector<uint32_t> programOf() const
+		{
+			std::vector<uint32_t> p;
+			for (unsigned c = 0; c < 2; ++c)
+			{
+				const uint32_t* const words = m_interpreter.wordsOf(c);
+				unsigned n = PRAM_WORDS;
+				while (n && !words[n - 1])
+					--n;
+				p.push_back(n);
+				for (unsigned i = 0; i < n; ++i)
+					p.push_back(structureOf(words[i]));
+			}
+			return p;
+		}
+		// Synths go back and forth between a few programs: the one that clears the delay lines at every change of
+		// patch, and the effects of the patches in use.
+		bool takeKept(const CompileKey& key)
+		{
+			const auto program = programOf();
+			for (size_t i = m_kept.size(); i-- > 0;)
+			{
+				const auto& k = m_kept[i];
+				if (k->key.clocks != key.clocks || k->key.configuration != key.configuration || k->program != program)
+					continue;
+				CompiledPtr found = std::move(m_kept[i]);
+				m_kept.erase(m_kept.begin() + ptrdiff_t(i));
+				found->key = key;
+				use(std::move(found));
+				return true;
+			}
+			return false;
+		}
+		// Makes this kernel the current one and keeps the one before.
+		void use(CompiledPtr&& next)
+		{
+			if (m_compiled && m_compiled->kernel && !m_compiled->program.empty())
+			{
+				if (m_kept.size() >= kKept)
+				{
+					m_compiler.retire(std::move(m_kept.front()));
+					m_kept.erase(m_kept.begin());
+				}
+				m_kept.push_back(std::move(m_compiled));
+			}
+			else if (m_compiled)
+				m_compiler.retire(std::move(m_compiled));
+			m_compiled = std::move(next);
+		}
+
 		void requestCompile(const CompileKey& key, uint32_t clocks)
 		{
 			if (m_compiler.inFlight() && m_requestedKey == key)
+				return;
+			if (!m_compiler.inFlight() && takeKept(key))
 				return;
 			m_requestedKey = key;
 			++m_stats.compiles;
@@ -321,9 +397,8 @@ namespace esp
 				++m_stats.adopted;
 			else
 				++m_stats.failed;
-			if (m_compiled)
-				m_compiler.retire(std::move(m_compiled));
-			m_compiled = std::move(result);
+			result->program = programOf();
+			use(std::move(result));
 		}
 	};
 

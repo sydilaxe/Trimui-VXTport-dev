@@ -82,6 +82,9 @@ const fn is_int_simple(op: Op) -> bool {
     matches!(
         op,
         Op::Nop
+            | Op::Ocbi
+            | Op::Ocbp
+            | Op::Ocbwb
             | Op::MovRR
             | Op::MovI
             | Op::AddI
@@ -213,6 +216,11 @@ pub(crate) const fn is_priv_mem(op: Op) -> bool {
     )
 }
 
+/// Where the CPU has the register of the other bank that LDC and STC `raw` move.
+pub(crate) const fn other_bank(raw: u16) -> i32 {
+    offset_of!(sh4::Cpu, r_bank) as i32 + 4 * (raw >> 4 & 7) as i32
+}
+
 /// FPSCR and FPUL memory and register forms. They are FPU instructions, so they raise when SR.FD is set.
 const fn is_fpu_sys(op: Op) -> bool {
     matches!(op, Op::LdsFpscr | Op::StsFpscr | Op::LdsLFpscr | Op::StsLFpscr | Op::LdsLFpul | Op::StsLFpul)
@@ -257,7 +265,7 @@ const fn is_fpu_mem(op: Op) -> bool {
 pub(crate) fn supported(op: Op, mode: Mode) -> bool {
     is_int_simple(op)
         || is_int_mem(op)
-        || (mode.md && (is_priv_mem(op) || op == Op::StcSr))
+        || (mode.md && (is_priv_mem(op) || matches!(op, Op::StcSr | Op::LdcBank | Op::StcBank)))
         || (!mode.fd && is_fpu_sys(op))
         || (mode.fpu && is_fpu_simple(op))
         || (mode.fpu && (is_fpu_mem(op) || op == Op::Fmov))
@@ -529,6 +537,10 @@ impl<H: Copy> AddrTrack<H> {
         let (ni, mi) = (n(raw), m(raw));
         match op {
             Op::Nop
+            | Op::Ocbi
+            | Op::Ocbp
+            | Op::Ocbwb
+            | Op::LdcBank
             | Op::Tst
             | Op::TstI
             | Op::CmpEq
@@ -1609,6 +1621,10 @@ pub(crate) fn scan_base_uses(
         let (ni, mi) = (n(raw), m(raw));
         match op {
             Op::Nop
+            | Op::Ocbi
+            | Op::Ocbp
+            | Op::Ocbwb
+            | Op::LdcBank
             | Op::Tst
             | Op::TstI
             | Op::CmpEq
@@ -2370,7 +2386,7 @@ fn effect(b: &mut FunctionBuilder, rc: &mut RegCache, op: Op, raw: u16, pc: u32,
     let cpu = rc.k.cpu;
     let host = || ptr.expect("memory op has a host pointer");
     match op {
-        Op::Nop => {}
+        Op::Nop | Op::Ocbi | Op::Ocbp | Op::Ocbwb => {}
         Op::MovRR => {
             let v = reg(b, rc, mi);
             set_reg(b, rc, ni, v);
@@ -2653,6 +2669,14 @@ fn effect(b: &mut FunctionBuilder, rc: &mut RegCache, op: Op, raw: u16, pc: u32,
         Op::LdsMacl => {
             let v = reg(b, rc, ni);
             b.ins().store(trusted, v, cpu, offset_of!(sh4::Cpu, macl) as i32);
+        }
+        Op::LdcBank => {
+            let v = reg(b, rc, ni);
+            b.ins().store(trusted, v, cpu, other_bank(raw));
+        }
+        Op::StcBank => {
+            let v = b.ins().load(types::I32, trusted, cpu, other_bank(raw));
+            set_reg(b, rc, ni, v);
         }
         Op::LdsPr => {
             let v = reg(b, rc, ni);

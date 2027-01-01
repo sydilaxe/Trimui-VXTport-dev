@@ -841,6 +841,9 @@ impl Gen<'_> {
             matches!(
                 op,
                 Op::Nop
+                    | Op::Ocbi
+                    | Op::Ocbp
+                    | Op::Ocbwb
                     | Op::MovRR
                     | Op::MovI
                     | Op::Mova

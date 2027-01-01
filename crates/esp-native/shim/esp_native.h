@@ -35,6 +35,8 @@ void esp_native_set_external_clock(EspNativeChip* chip, int present);
 void esp_native_set_dint_frame_cycles(EspNativeChip* chip, uint32_t cycles);
 void esp_native_set_eram_compression(EspNativeChip* chip, int compress);
 void esp_native_set_inhibit_fast_path(EspNativeChip* chip, int enable);
+/* Stand still and silent while the host loads another program, until its kernel is compiled (run_audio_frames only). */
+void esp_native_set_hold(EspNativeChip* chip, int enable);
 void esp_native_set_receive(EspNativeChip* chip, EspNativeReceiveFn fn, void* ctx);
 void esp_native_clear_receive(EspNativeChip* chip);
 

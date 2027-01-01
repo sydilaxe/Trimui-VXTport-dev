@@ -546,6 +546,7 @@ namespace
 		virtual void setDintFrameCycles(uint32_t cycles) = 0;
 		virtual void setEramCompression(bool compress) = 0;
 		virtual void setInhibitFastPath(bool enable) = 0;
+		virtual void setHold(bool enable) = 0;
 		virtual void setReceive(EspNativeReceiveFn fn, void* ctx) = 0;
 		virtual void writeGram(int32_t value, uint8_t offset) = 0;
 		virtual int32_t readGram(uint8_t offset) const = 0;
@@ -864,6 +865,7 @@ namespace
 		void setDintFrameCycles(uint32_t c) override { d.setDintFrameCycles(c); }
 		void setEramCompression(bool c) override { d.setEramCompression(c); }
 		void setInhibitFastPath(bool e) override { d.interpreter().setInhibitFastPath(e); }
+		void setHold(bool e) override { m_hold.on = e; }
 		void setReceive(EspNativeReceiveFn fn, void* ctx) override
 		{
 			if (!fn)
@@ -961,6 +963,14 @@ namespace
 				const esp::AudioFrames io{inWords + 8 * f, extIn ? extIn + 2 * f : nullptr, dacOuts + 8 * f, dmaOuts + 8 * f};
 				// Most frames follow one that ran on a second-tier kernel, with no host access in between.
 				uint32_t n = f ? d.runSteady(frames - f, io) : 0;
+				if (!n && m_hold.on && holds(clocks))
+				{
+					std::fill_n(io.dac, 8, 0);
+					std::fill_n(io.dma, 8, 0);
+					d.leaveSteady();
+					++f;
+					continue;
+				}
 				uint64_t edges = 0, falls = 0;
 				if (n)
 					countEdges(edges, falls);
@@ -1006,7 +1016,47 @@ namespace
 		}
 
 	private:
+		// While the host writes another program the chip would run half of the old one and half of the new, in the
+		// interpreter, which costs a small processor several times what it has; and what the old program left in
+		// memory the new one takes for its own, which some amplify into a burst of sound when the synth unmutes.
+		// So the chip stands still, silent, from the first words that change until the program has been left alone
+		// for a while and its kernel is there, and then starts with empty memories. Not what the real chip does, so
+		// only on request.
+		struct Hold
+		{
+			static constexpr uint64_t kWords = 4;		// fewer changes than this are an edit, not another program
+			static constexpr uint32_t kQuiet = 64;		// frames without a change: the program is complete
+			static constexpr uint32_t kLongest = 22050;	// then the chip runs, whatever the compiler does
+			bool on = false, active = false;
+			uint64_t seen = 0, settled = 0;
+			uint32_t quiet = kQuiet, frames = 0;
+		};
+		bool holds(uint32_t clocks)
+		{
+			Hold& h = m_hold;
+			const uint64_t now = d.interpreter().structureGeneration();
+			if (now != h.seen)
+			{
+				h.seen = now;
+				h.quiet = 0;
+				if (!h.active && now - h.settled >= Hold::kWords)
+				{
+					h.active = true;
+					h.frames = 0;
+				}
+			}
+			else if (h.quiet < Hold::kQuiet && ++h.quiet == Hold::kQuiet)
+				h.settled = now;
+			if (h.active && (++h.frames >= Hold::kLongest || (h.quiet >= Hold::kQuiet && d.prepare(clocks))))
+			{
+				h.active = false;
+				d.interpreter().forget();
+			}
+			return h.active;
+		}
+
 		esp::Dispatcher<N> d;
+		Hold m_hold;
 		bool m_jit;
 		// ESP_NATIVE_GATE=off: kernels run without the gate. A diagnostic for the corpus tests (it shows the
 		// divergences the gate prevents); never set in production.
@@ -1118,6 +1168,7 @@ void esp_native_set_external_clock(EspNativeChip* chip, int present) { asChip(ch
 void esp_native_set_dint_frame_cycles(EspNativeChip* chip, uint32_t cycles) { asChip(chip)->setDintFrameCycles(cycles); }
 void esp_native_set_eram_compression(EspNativeChip* chip, int compress) { asChip(chip)->setEramCompression(compress != 0); }
 void esp_native_set_inhibit_fast_path(EspNativeChip* chip, int enable) { asChip(chip)->setInhibitFastPath(enable != 0); }
+void esp_native_set_hold(EspNativeChip* chip, int enable) { asChip(chip)->setHold(enable != 0); }
 void esp_native_set_receive(EspNativeChip* chip, EspNativeReceiveFn fn, void* ctx) { asChip(chip)->setReceive(fn, ctx); }
 void esp_native_clear_receive(EspNativeChip* chip) { asChip(chip)->setReceive(nullptr, nullptr); }
 void esp_native_write_gram(EspNativeChip* chip, int32_t value, uint8_t offset) { asChip(chip)->writeGram(value, offset); }

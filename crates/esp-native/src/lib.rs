@@ -191,6 +191,13 @@ impl NativeEsp {
         unsafe { ffi::esp_native_set_eram_compression(self.raw.as_ptr(), c_int::from(compress)) }
     }
 
+    /// Whether [`run_audio_frames`](Self::run_audio_frames) leaves frames out, in silence, while the host loads
+    /// another program and until that is compiled. The real chip goes on through it; so does this one by default.
+    pub fn set_hold(&mut self, enable: bool) {
+        // SAFETY: raw is valid until Drop.
+        unsafe { ffi::esp_native_set_hold(self.raw.as_ptr(), c_int::from(enable)) }
+    }
+
     pub fn set_inhibit_fast_path(&mut self, enable: bool) {
         // SAFETY: raw is valid until Drop.
         unsafe { ffi::esp_native_set_inhibit_fast_path(self.raw.as_ptr(), c_int::from(enable)) }
@@ -467,6 +474,7 @@ mod ffi {
         pub fn esp_native_set_dint_frame_cycles(chip: *mut EspNativeChip, cycles: u32);
         pub fn esp_native_set_eram_compression(chip: *mut EspNativeChip, compress: c_int);
         pub fn esp_native_set_inhibit_fast_path(chip: *mut EspNativeChip, enable: c_int);
+        pub fn esp_native_set_hold(chip: *mut EspNativeChip, enable: c_int);
         pub fn esp_native_set_receive(chip: *mut EspNativeChip, f: ReceiveFn, ctx: *mut c_void);
         pub fn esp_native_clear_receive(chip: *mut EspNativeChip);
         pub fn esp_native_write_gram(chip: *mut EspNativeChip, value: i32, offset: u8);

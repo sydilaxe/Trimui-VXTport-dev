@@ -1,10 +1,13 @@
 //! `bcmp`, which compares short pieces of memory all over the engine. The one that the Brick's build links with
 //! goes byte by byte.
 
+use std::ffi::c_void;
+
 /// # Safety
 /// As C has it: `n` bytes can be read at `a` and at `b`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn bcmp(a: *const u8, b: *const u8, n: usize) -> i32 {
+pub unsafe extern "C" fn bcmp(a: *const c_void, b: *const c_void, n: usize) -> i32 {
+    let (a, b) = (a.cast::<u8>(), b.cast::<u8>());
     // SAFETY: every read is inside the `n` bytes; the last one of a kind may overlap the one before.
     unsafe {
         let eight = |i: usize| {
@@ -45,7 +48,7 @@ mod tests {
             let a: Vec<u8> = (0..n as u8).collect();
             let mut b = a.clone();
             // SAFETY: both have `n` bytes.
-            let same = |b: &[u8]| unsafe { super::bcmp(a.as_ptr(), b.as_ptr(), n) } == 0;
+            let same = |b: &[u8]| unsafe { super::bcmp(a.as_ptr().cast(), b.as_ptr().cast(), n) } == 0;
             assert!(same(&b));
             for i in 0..n {
                 b[i] ^= 0x80;

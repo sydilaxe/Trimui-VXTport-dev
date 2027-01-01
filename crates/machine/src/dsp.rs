@@ -97,6 +97,17 @@ pub(crate) enum Chip {
     Native(Box<NativeEsp>),
 }
 
+/// [`Chip::run_frames`] of the native engine, for at most `N` frames.
+fn native_frames<const N: usize>(c: &mut NativeEsp, words: &[[i32; 8]], ext: Option<&[[i32; 2]]>, out: &mut [FrameOut]) -> Edges {
+    let (mut dac, mut dma) = ([[0i32; 8]; N], [[0i32; 8]; N]);
+    let n = words.len();
+    let edges = c.run_audio_frames(FRAME_CLOCKS, words, ext, &mut dac[..n], &mut dma[..n]);
+    for (o, (dac, dma)) in out.iter_mut().zip(dac.iter().zip(&dma)) {
+        *o = FrameOut { dac: *dac, dma: *dma };
+    }
+    edges
+}
+
 impl Chip {
     /// A chip in power-on state, in `engine`, with the board's 44.1 kHz external clock present
     /// (required by VC-1 D-50, which leaves ESP internal clock bit `cfg[2].7` clear).
@@ -218,13 +229,8 @@ impl Chip {
                     *o = FrameOut { dac, dma };
                     return (edges, falls);
                 }
-                let (mut dac, mut dma) = ([[0i32; 8]; MAX_BATCH], [[0i32; 8]; MAX_BATCH]);
-                let n = words.len();
-                let edges = c.run_audio_frames(FRAME_CLOCKS, words, ext, &mut dac[..n], &mut dma[..n]);
-                for (o, (dac, dma)) in out.iter_mut().zip(dac.into_iter().zip(dma)) {
-                    *o = FrameOut { dac, dma };
-                }
-                edges
+                // Mostly a few frames: then a small room to clear.
+                if words.len() <= 4 { native_frames::<4>(c, words, ext, out) } else { native_frames::<MAX_BATCH>(c, words, ext, out) }
             }
             Self::Interpreter(c) => {
                 let (mut edges, mut falls) = (0u64, 0u64);
@@ -264,7 +270,9 @@ impl Chip {
 /// audio worker thread.
 fn native_chip(background: bool) -> NativeEsp {
     let mode = if background { Compile::Background } else { Compile::Synchronous };
-    NativeEsp::new(19, NativeKernels::Native, mode).expect("ERAM 2^19 is a supported size")
+    let mut chip = NativeEsp::new(19, NativeKernels::Native, mode).expect("ERAM 2^19 is a supported size");
+    chip.set_hold(background);
+    chip
 }
 
 /// Most external audio input frames held at once. Older frames are dropped beyond this.
@@ -384,7 +392,8 @@ impl Dsp {
 
     /// Choose whether `DspEngine::Native` compiles newly loaded ESP microcode on a background
     /// thread (`true`, used by the real-time engine worker so patch switches do not stall audio)
-    /// or synchronously (`false`, the default for deterministic tests and offline renders).
+    /// or synchronously (`false`, the default for deterministic tests and offline renders). On a thread, the chip
+    /// also stands still while the OS loads other effects (`NativeEsp::set_hold`).
     pub fn set_native_background_compile(&mut self, background: bool) {
         if self.native_background == background {
             return;
@@ -393,6 +402,13 @@ impl Dsp {
         if self.chip.lock().engine() == DspEngine::Native {
             let image = self.chip.lock().export();
             *self.chip.lock() = Chip::from_image(DspEngine::Native, background, &image);
+        }
+    }
+
+    /// Whether the native chip stands still while the OS loads other effects, whatever compiles them.
+    pub fn set_native_hold(&mut self, hold: bool) {
+        if let Chip::Native(c) = &mut *self.chip.lock() {
+            c.set_hold(hold);
         }
     }
 
@@ -578,15 +594,20 @@ impl Dsp {
     /// external stereo inputs), syncs, captures stereo/tap outputs, and drains DINT edges, without touching the
     /// input/output FIFOs. One FFI call on the native engine.
     pub(crate) fn run_audio_batch_direct(&mut self, in_words: &[[i32; 8]], dma_outs: &mut [[i32; 8]]) {
+        if in_words.len() <= 4 { self.run_batch::<4>(in_words, dma_outs) } else { self.run_batch::<MAX_BATCH>(in_words, dma_outs) }
+    }
+
+    /// [`Dsp::run_audio_batch_direct`] of at most `N` frames.
+    fn run_batch<const N: usize>(&mut self, in_words: &[[i32; 8]], dma_outs: &mut [[i32; 8]]) {
         let n = in_words.len();
-        let mut ext = [[0i32; 2]; MAX_BATCH];
+        let mut ext = [[0i32; 2]; N];
         if self.ext_active {
             for e in &mut ext[..n] {
                 *e = next_ext(&mut self.ext_in_frames, &mut self.ext_mix);
             }
         }
         let ext = self.ext_active.then_some(&ext[..n]);
-        let mut out = [FrameOut::default(); MAX_BATCH];
+        let mut out = [FrameOut::default(); N];
         let start = self.time_program.then(std::time::Instant::now);
         let (edges, falls) = self.chip.run_frames(in_words, ext, &mut out[..n]);
         if let Some(start) = start {

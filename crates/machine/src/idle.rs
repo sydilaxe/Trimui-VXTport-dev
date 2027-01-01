@@ -169,11 +169,13 @@ impl Regs {
 
     #[inline]
     fn matches(&self, c: &Cpu) -> bool {
-        self.r == c.r
+        // Word by word: `==` of arrays may be a call of the C library's compare.
+        let same = |a: &[u32], b: &[u32]| a.iter().zip(b).all(|(a, b)| a == b);
+        same(&self.r, &c.r)
             && self.misc
                 == [c.sr, c.gbr, c.vbr, c.ssr, c.spc, c.sgr, c.dbr, c.mach, c.macl, c.pr, c.pc, c.fpscr, c.fpul]
-            && self.bank == c.r_bank
-            && self.fr == c.fr
+            && same(&self.bank, &c.r_bank)
+            && same(self.fr.as_flattened(), c.fr.as_flattened())
     }
 
     #[inline]
@@ -801,6 +803,15 @@ pub struct CachedProof {
     marked: bool,
 }
 
+/// `a == b`, of a few words mostly. The C library's compare goes byte by byte in some builds (Zig's).
+fn same(a: &[u8], b: &[u8]) -> bool {
+    let ((a, a_rest), (b, b_rest)) = (a.as_chunks::<4>(), b.as_chunks::<4>());
+    a.len() == b.len()
+        && a_rest.len() == b_rest.len()
+        && a.iter().zip(b).all(|(a, b)| u32::from_ne_bytes(*a) == u32::from_ne_bytes(*b))
+        && a_rest.iter().zip(b_rest).all(|(a, b)| a == b)
+}
+
 impl CachedProof {
     /// Keep the proof of an iteration that ran from `start` (its head is `start.pc`) and is
     /// accepted, with the RAM as it is now (the same as at the start of the iteration, by (c)).
@@ -902,14 +913,14 @@ impl CachedProof {
         if cpu.pc != self.head || !cpu.same_state_except(&self.start, self.may) {
             return false;
         }
-        let other = |(lo, copy): &(u32, Vec<u8>)| board.ram_slice(*lo, copy.len()) != Some(copy.as_slice());
+        let other = |(lo, copy): &(u32, Vec<u8>)| !board.ram_slice(*lo, copy.len()).is_some_and(|ram| same(ram, copy));
         if let Some(i) = self.data_bytes.iter().position(other) {
             // Most likely the same bytes differ the next time.
             self.data_bytes.swap(0, i);
             return false;
         }
         board.code_gen() == self.code_gen
-            || self.code_bytes.iter().all(|(lo, copy)| board.ram_slice(*lo, copy.len()) == Some(copy.as_slice()))
+            || self.code_bytes.iter().all(|(lo, copy)| board.ram_slice(*lo, copy.len()).is_some_and(|ram| same(ram, copy)))
     }
 
     /// [`CachedProof::replay`] for the OS's own waiting loop, without running it: nothing it reads is other than it was,

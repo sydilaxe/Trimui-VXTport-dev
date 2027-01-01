@@ -79,6 +79,9 @@ pub(crate) fn lowered(op: Op, mode: Mode) -> bool {
         | Op::Jsr
         | Op::Rts
         | Op::Nop
+        | Op::Ocbi
+        | Op::Ocbp
+        | Op::Ocbwb
         | Op::MovRR
         | Op::MovI
         | Op::Mova
@@ -218,6 +221,8 @@ pub(crate) fn lowered(op: Op, mode: Mode) -> bool {
         | Op::Frchg
         | Op::Fschg => !mode.fd,
         Op::StcSr
+        | Op::LdcBank
+        | Op::StcBank
         | Op::LdcLSsr
         | Op::LdcLSpc
         | Op::LdcLVbr

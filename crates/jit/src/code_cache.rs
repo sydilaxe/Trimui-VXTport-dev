@@ -198,6 +198,7 @@ fn layout_offsets() -> Vec<(&'static str, usize)> {
         ("Cpu.mach", offset_of!(sh4::Cpu, mach)),
         ("Cpu.macl", offset_of!(sh4::Cpu, macl)),
         ("Cpu.pc", offset_of!(sh4::Cpu, pc)),
+        ("Cpu.r_bank", offset_of!(sh4::Cpu, r_bank)),
         ("jit_layout::R", cpu_off::R),
         ("jit_layout::SR", cpu_off::SR),
         ("jit_layout::PR", cpu_off::PR),

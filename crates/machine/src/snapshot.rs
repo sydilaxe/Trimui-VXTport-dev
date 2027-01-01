@@ -1,7 +1,7 @@
 //! Machine snapshots: a compressed, versioned image of the complete machine state.
 //!
-//! File layout: the eight bytes [`MAGIC`], the format version as a little-endian `u32`, then a
-//! zlib stream holding the bincode encoding of [`crate::Machine`] and, from version 3, the bincode
+//! File layout: the eight bytes [`MAGIC`], the format version as a little-endian `u32`, then the
+//! byte [`PACKED`] and packed pieces (see [`crate::packed`]), or in older files a zlib stream, holding the bincode encoding of [`crate::Machine`] and, from version 3, the bincode
 //! encoding of the ESP DSP state ([`crate::dsp::Dsp`]) that follows it. Version 2 files have no DSP
 //! section and load with the DSP at power-on state; version 3 holds the chip and frame count only
 //! (`DspV3`), and version 4 adds the audio FIFOs. Any change to a serialised type changes the
@@ -11,11 +11,10 @@ use std::fs::File;
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::Path;
 
-use flate2::Compression;
 use flate2::read::ZlibDecoder;
-use flate2::write::ZlibEncoder;
 
 use crate::Machine;
+use crate::packed::{Packer, Unpacker};
 
 /// File magic, the first eight bytes of every snapshot.
 pub(crate) const MAGIC: &[u8; 8] = b"VSEMSNAP";
@@ -27,6 +26,37 @@ pub const VERSION: u32 = 7;
 const MIN_VERSION: u32 = 7;
 /// Bytes of header before the compressed payload.
 pub(crate) const HEADER_LEN: usize = MAGIC.len() + 4;
+
+/// What comes after the header when the payload is in packed pieces. A zlib stream starts with another byte.
+pub(crate) const PACKED: u8 = b'P';
+
+/// The payload that comes after the header, unpacked.
+pub(crate) enum Payload<R: Read> {
+    Stream(ZlibDecoder<io::Chain<io::Cursor<[u8; 1]>, R>>),
+    Packed(Unpacker),
+}
+
+impl<R: Read> Payload<R> {
+    pub(crate) fn new(mut input: R) -> io::Result<Self> {
+        let mut first = [0];
+        input.read_exact(&mut first)?;
+        if first[0] != PACKED {
+            return Ok(Self::Stream(ZlibDecoder::new(io::Cursor::new(first).chain(input))));
+        }
+        let mut packed = Vec::new();
+        input.read_to_end(&mut packed)?;
+        Unpacker::new(packed).map(Self::Packed)
+    }
+}
+
+impl<R: Read> Read for Payload<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Self::Stream(z) => z.read(buf),
+            Self::Packed(p) => p.read(buf),
+        }
+    }
+}
 
 /// Write `machine` to `path`, compressed.
 ///
@@ -43,7 +73,8 @@ pub fn save(machine: &Machine, path: &Path) -> io::Result<()> {
 pub fn save_to(machine: &Machine, mut out: impl Write) -> io::Result<()> {
     out.write_all(MAGIC)?;
     out.write_all(&VERSION.to_le_bytes())?;
-    let mut zw = ZlibEncoder::new(out, Compression::fast());
+    out.write_all(&[PACKED])?;
+    let mut zw = Packer::new(out);
     let cfg = bincode::config::standard();
     bincode::serde::encode_into_std_write(machine, &mut zw, cfg).map_err(io::Error::other)?;
     bincode::serde::encode_into_std_write(&machine.board.dsp, &mut zw, cfg).map_err(io::Error::other)?;
@@ -78,7 +109,7 @@ pub fn load_from(mut input: impl Read) -> io::Result<Machine> {
         ));
     }
     let cfg = bincode::config::standard();
-    let mut zr = ZlibDecoder::new(input);
+    let mut zr = Payload::new(input)?;
     let mut machine: Machine = bincode::serde::decode_from_std_read(&mut zr, cfg).map_err(io::Error::other)?;
     if version >= 4 {
         let mut dsp: crate::dsp::Dsp = bincode::serde::decode_from_std_read(&mut zr, cfg).map_err(io::Error::other)?;

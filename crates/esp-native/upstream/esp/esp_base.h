@@ -225,6 +225,17 @@ namespace esp
 		// writes again and again is live: kernels read it at run time. Writes to any other executable
 		// word advance constantWordGeneration().
 		void setWordClock(uint64_t frame) { m_wordClock = frame; }
+
+		// esp-native: what a program remembers from one frame to the next: the delay lines and the internal RAM of
+		// both cores. The shared RAM, through which the host talks to the program, stays.
+		void forget()
+		{
+			auto& eram = m_rt->eram;
+			std::memset(eram.memory.get(), 0, (size_t(eram.mask) + 1) * sizeof(int32_t));
+			std::memset(eram.packed.get(), 0, (size_t(eram.mask) + 1) * sizeof(uint16_t));
+			for (auto& core : m_rt->core)
+				std::memset(core.iram, 0, sizeof(core.iram));
+		}
 		uint64_t constantWordGeneration() const { return m_constantWordGeneration; }
 		uint64_t lastConstantWordWrite() const { return m_lastConstantWordWrite; }
 		const std::bitset<PRAM_WORDS>& liveWords(unsigned core) const { return m_liveWords[core]; }
