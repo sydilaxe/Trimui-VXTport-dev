@@ -17,6 +17,10 @@ use sh4::{Bus, Cpu};
 
 use crate::board::Board;
 
+mod grains;
+mod stereo;
+mod vc2;
+
 /// RAM as a routine sees it: physical addresses, and `None` outside.
 pub(crate) trait Ram {
     fn load<const N: usize>(&mut self, at: u32) -> Option<[u8; N]>;
@@ -127,7 +131,7 @@ const BANDS: [(u32, u32, u64); 3] = [
     (TAPS, 0x600, 0x59bb_9c54_9be5_6711),
 ];
 
-const ROUTINES: [Entry; 111] = [
+const ROUTINES: [Entry; 162] = [
     Entry { pc: 0x894f_5720, code: &[(0x894f_5720, 0x138, 0x3190_6dcb_1686_f5aa)] },
     Entry {
         pc: 0x8950_7520,
@@ -466,6 +470,57 @@ const ROUTINES: [Entry; 111] = [
     Entry { pc: 0x894f_8450, code: &[(0x894f_8450, 0x5dc, 0x2a80_2357_f98a_68ef)] },
     Entry { pc: 0x894f_c570, code: &[(0x894f_c570, 0x264, 0x0ebb_a486_1ca6_6cd8)] },
     Entry { pc: 0x894f_c7e0, code: &[(0x894f_c7e0, 0x3f8, 0x0cae_6582_9b7a_358c)] },
+    Entry { pc: 0x8800_0600, code: &[(0x8800_0600, 0x90, 0x4fd5_4156_a449_3702)] },
+    Entry { pc: 0x8800_066e, code: &[(0x8800_066e, 0x12, 0xb4da_4aa4_bcd9_bfc7), (0x8800_0690, 0x3c, 0x1e5e_f6e6_104f_9665)] },
+    Entry { pc: 0x8801_0fe0, code: &[(0x8801_0fe0, 0x50, 0xc6b8_6d2d_0718_8547)] },
+    Entry { pc: 0x8950_14c0, code: &[(0x8950_14c0, 0x31c, 0x0f11_b866_6281_894e)] },
+    Entry { pc: 0x894f_8a70, code: &[(0x894f_8a70, 0x988, 0xb096_7931_ce95_a6f8)] },
+    Entry { pc: 0x8950_2a00, code: &[(0x8950_2a00, 0x17e, 0x0ee5_d28e_4029_27f9)] },
+    Entry { pc: 0x8950_2b80, code: &[(0x8950_2b80, 0x17e, 0x10f6_86a5_d434_5ef9)] },
+    Entry { pc: 0x8950_2d00, code: &[(0x8950_2d00, 0x16e, 0x615f_bf51_0e4a_adb9)] },
+    Entry { pc: 0x8950_2e70, code: &[(0x8950_2e70, 0x18e, 0x4752_89ac_f955_5e91)] },
+    Entry { pc: 0x8950_3000, code: &[(0x8950_3000, 0x1ae, 0x1db0_c926_712f_15a9)] },
+    Entry { pc: 0x8950_31b0, code: &[(0x8950_31b0, 0x108, 0xe72d_ecf2_8a01_9535)] },
+    Entry { pc: 0x8950_32c0, code: &[(0x8950_32c0, 0x108, 0x522d_f8cc_055f_04aa)] },
+    Entry { pc: 0x8950_33d0, code: &[(0x8950_33d0, 0x108, 0x3c0b_46e8_eea2_0a7b)] },
+    Entry { pc: 0x8950_34e0, code: &[(0x8950_34e0, 0x118, 0x3d84_4e7c_b8dc_7b08)] },
+    Entry { pc: 0x8950_3600, code: &[(0x8950_3600, 0x122, 0xa9ff_c713_5760_a10d), (0x8950_35f4, 0x4, 0x4d25_477f_9dcd_c418)] },
+    Entry { pc: 0x8950_0a9e, code: &[(0x8950_0a9e, 0x25e, 0x4e87_d149_ed0a_5993)] },
+    Entry { pc: 0x8950_10fc, code: &[(0x8950_10fc, 0x1ba, 0x96be_0326_9044_eab1)] },
+    Entry { pc: 0x894f_def4, code: &[(0x894f_def4, 0x52e, 0xc411_949f_be18_e4d6), (0x894f_e43e, 0x4, 0xcc17_530e_c4c5_6dad)] },
+    Entry { pc: 0x894f_aa00, code: &[(0x894f_aa00, 0x15e, 0xda61_8c03_43dd_bd48), (0x894f_ab60, 0x2, 0x0a82_3407_b6e2_6b53), (0x894f_ab70, 0x8, 0x2067_4c42_c8c1_a200)] },
+    Entry { pc: 0x894f_d100, code: &[(0x894f_d100, 0x2d8, 0xca87_cf45_40cd_d685), (0x894f_d3e0, 0x2, 0x09bc_c007_b63a_5e81)] },
+    Entry { pc: 0x894f_ebe0, code: &[(0x894f_ebe0, 0x390, 0xd0fb_c5aa_9c7d_4592), (0x894f_ec70, 0x8, 0x7bb8_64a8_0ec8_a5d8)] },
+    Entry { pc: 0x894f_e67e, code: &[(0x894f_e67e, 0x33c, 0xab08_e030_8134_72d8)] },
+    Entry { pc: 0x894f_ae8c, code: &[(0x894f_ae8c, 0x2ac, 0xe9a7_2c44_a00d_3ed4), (0x894f_b154, 0x18, 0xee6b_aac1_d820_09c9)] },
+    Entry { pc: 0x8950_4004, code: &[(0x8950_4004, 0x3ee, 0xb639_a916_e6c2_82b2)] },
+    Entry { pc: 0x8950_44b4, code: &[(0x8950_44b4, 0x3da, 0x9c56_625e_58f2_fd8a)] },
+    Entry { pc: 0x8952_7c50, code: &[(0x8952_7c50, 0x130, 0xdfce_20cd_6b73_3d28)] },
+    Entry { pc: 0x894f_cd70, code: &[(0x894f_cd70, 0x174, 0xc1ec_03ba_aa96_2c3e)] },
+    Entry { pc: 0x894f_cef0, code: &[(0x894f_cef0, 0x186, 0x0571_fa65_7c1c_b0cf), (0x894f_d080, 0x4, 0xc9e1_ea46_ad6e_bb69)] },
+    Entry { pc: 0x894f_d3f0, code: &[(0x894f_d3f0, 0x2d4, 0x8564_8534_fa03_41e6)] },
+    Entry { pc: 0x894f_d6d0, code: &[(0x894f_d6d0, 0x314, 0x3310_2938_6c51_b89d)] },
+    Entry { pc: 0x8950_a902, code: &[(0x8950_a902, 0x16, 0xa759_4f36_98bf_237c), (0x8950_b0b8, 0x11c, 0xe69b_5d49_8ce9_9804)] },
+    Entry { pc: 0x8950_a99e, code: &[(0x8950_a99e, 0x26, 0x4802_8b1d_32b4_518e), (0x8950_b0b8, 0x11c, 0xe69b_5d49_8ce9_9804)] },
+    Entry { pc: 0x8950_aa52, code: &[(0x8950_aa52, 0x30, 0x1576_8998_5207_3581), (0x8950_b0b8, 0x11c, 0xe69b_5d49_8ce9_9804)] },
+    Entry { pc: 0x8950_ab02, code: &[(0x8950_ab02, 0x12, 0x3487_e546_c668_cf37), (0x8950_b1d4, 0x120, 0xf6fd_ac44_8e3d_36a4)] },
+    Entry { pc: 0x8950_ab9e, code: &[(0x8950_ab9e, 0x1e, 0x774c_59f2_fc4e_a6db), (0x8950_b1d4, 0x120, 0xf6fd_ac44_8e3d_36a4)] },
+    Entry { pc: 0x8950_ac52, code: &[(0x8950_ac52, 0x2e, 0x994d_11c5_705e_06d8), (0x8950_b1d4, 0x120, 0xf6fd_ac44_8e3d_36a4)] },
+    Entry { pc: 0x8950_ad02, code: &[(0x8950_ad02, 0x16, 0x0f7e_39c9_048f_11f9), (0x8950_b2f4, 0x156, 0x130f_c329_a430_80c6)] },
+    Entry { pc: 0x8950_ad9e, code: &[(0x8950_ad9e, 0x26, 0xf297_fc1a_2be4_bfbb), (0x8950_b2f4, 0x156, 0x130f_c329_a430_80c6)] },
+    Entry { pc: 0x8950_ae52, code: &[(0x8950_ae52, 0x30, 0xa3e7_2e86_6757_a184), (0x8950_b2f4, 0x156, 0x130f_c329_a430_80c6)] },
+    Entry { pc: 0x8950_af02, code: &[(0x8950_af02, 0x12, 0x3721_b9da_9077_952f), (0x8950_b44a, 0x160, 0x1cb4_ff8e_feaa_0407)] },
+    Entry { pc: 0x8950_af9e, code: &[(0x8950_af9e, 0x1e, 0xb8b2_4dc1_a3e2_88ff), (0x8950_b44a, 0x160, 0x1cb4_ff8e_feaa_0407)] },
+    Entry { pc: 0x8950_b052, code: &[(0x8950_b052, 0x2e, 0x7ced_7f9d_a8db_a754), (0x8950_b44a, 0x160, 0x1cb4_ff8e_feaa_0407)] },
+    Entry { pc: 0x8950_a070, code: &[(0x8950_a070, 0xa0, 0x46ec_7889_cb54_8764)] },
+    Entry { pc: 0x8950_a12c, code: &[(0x8950_a12c, 0xb8, 0x50a7_d587_2e8a_521a)] },
+    Entry { pc: 0x8950_a3f0, code: &[(0x8950_a3f0, 0xaa, 0x7330_6e6d_2ccf_e8d3)] },
+    Entry { pc: 0x8950_a4ac, code: &[(0x8950_a4ac, 0xc0, 0x61cc_892d_005b_ee85)] },
+    Entry { pc: 0x893f_1dac, code: &[(0x893f_1dac, 0xe8, 0x922f_639b_c62f_47db)] },
+    Entry { pc: 0x893e_dad2, code: &[(0x893e_dad2, 0x64, 0xe3c0_ace7_22a5_13c1), (0x893e_dbc4, 0x4, 0x49dc_98dd_f0de_521c)] },
+    Entry { pc: 0x893f_212a, code: &[(0x893f_212a, 0x2e, 0x5b13_6d3e_ff21_cd38)] },
+    Entry { pc: 0x893e_f7ea, code: &[(0x893e_f7ea, 0x86, 0x9c4c_8ecd_a61b_b24e), (0x893e_f8bc, 0x8, 0x559d_977c_19b4_0bd1), (0x893e_f8d0, 0x10e, 0xc119_661f_358c_34ea), (0x893e_fb70, 0x30, 0x22c2_bb94_c8b2_1322)] },
+    Entry { pc: 0x893f_2a40, code: &[(0x893f_2a40, 0x9a, 0xea87_8a9d_dd63_6391), (0x893f_2cbc, 0x8, 0xb440_9480_a4f7_533f), (0x893e_fa00, 0x10, 0xdf52_5118_76df_2f86), (0x893e_fba0, 0x4, 0xab20_e075_d9b4_0253)] },
 ];
 
 /// The clock moves on by this share of the steps.
@@ -487,12 +542,12 @@ pub(crate) const PCS: [u32; ROUTINES.len()] = {
 
 /// Which of [`SLOTS`] is for `pc`. The factor is one that gives each of [`PCS`] its own.
 const fn slot(pc: u32) -> usize {
-    (pc.wrapping_mul(0xf865_e42b) >> 23) as usize
+    (pc.wrapping_mul(0x0960_5741) >> 22) as usize
 }
 
 /// The numbers of the routines by [`slot`]; 255 for none.
-static SLOTS: [u8; 512] = {
-    let mut slots = [255; 512];
+static SLOTS: [u8; 1024] = {
+    let mut slots = [255; 1024];
     let mut i = 0;
     while i < PCS.len() {
         assert!(slots[slot(PCS[i])] == 255, "two places have one slot: choose another factor");
@@ -523,8 +578,9 @@ impl Known {
         if !self.0.get_or_insert_with(|| ROUTINES.each_ref().map(|e| is_code(e, ram)))[i] {
             return None;
         }
-        // Single precision, one word a move, and denormals are zero, as the voices run.
-        if cpu.fpscr & 0x001c_0000 != 0x0004_0000 {
+        // Single precision, one word a move (two in some), and denormals are zero, as the voices run.
+        let moves = if grains::WIDE.contains(&cpu.pc) { 0x0010_0000 } else { 0 };
+        if cpu.fpscr & 0x001c_0000 != 0x0004_0000 | moves {
             return None;
         }
         let _flush = sh4_jit::HwDnGuard::enter(true);
@@ -545,10 +601,10 @@ fn work(i: usize, cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
         3 => two_grains(cpu, ram),
         4 => bands::<true>(cpu, ram),
         5 => bands::<false>(cpu, ram),
-        6 => limiter(cpu, ram),
+        6 => stereo::limiter::<1>(cpu, ram),
         7 => partials(cpu, ram),
         8 => comb(cpu, ram),
-        9 => lofi(cpu, ram),
+        9 => stereo::lofi::<1>(cpu, ram),
         10 => ticks(cpu, ram),
         11 => from_effects(cpu, ram),
         12 => to_whole(cpu, ram),
@@ -560,7 +616,7 @@ fn work(i: usize, cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
         18 => feedback_lines(cpu, ram),
         19 => echo(cpu, ram),
         20 => short_line(cpu, ram),
-        21 => shifter(cpu, ram),
+        21 => stereo::shifter::<1>(cpu, ram),
         22 => pulse(cpu, ram),
         23 => bent(cpu, ram),
         24 => svf::<0>(cpu, ram),
@@ -632,8 +688,8 @@ fn work(i: usize, cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
         90 => two_poles::<PEAK_OUT>(cpu, ram),
         91 => one_pole::<false>(cpu, ram),
         92 => one_pole::<true>(cpu, ram),
-        93 => split(cpu, ram),
-        94 => faded_delay(cpu, ram),
+        93 => stereo::split::<{ stereo::APART }, 1>(cpu, ram),
+        94 => stereo::faded_delay::<1>(cpu, ram),
         95 => sample_once::<false>(cpu, ram),
         96 => sample_once::<true>(cpu, ram),
         97 => sample_swing::<false>(cpu, ram),
@@ -650,6 +706,57 @@ fn work(i: usize, cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
         108 => amplifier::<false>(cpu, ram),
         109 => distortion::<false>(cpu, ram),
         110 => distortion::<true>(cpu, ram),
+        111 => interrupt(cpu, ram),
+        112 => interrupt_end(cpu, ram),
+        113 => next_task(cpu, ram),
+        114 => stereo::eight_poles(cpu, ram),
+        115 => stereo::two_stages(cpu, ram),
+        116 => stereo::filter::<{ stereo::LOW }, true>(cpu, ram),
+        117 => stereo::filter::<{ stereo::BAND }, true>(cpu, ram),
+        118 => stereo::filter::<{ stereo::HIGH }, true>(cpu, ram),
+        119 => stereo::filter::<{ stereo::NOTCH }, true>(cpu, ram),
+        120 => stereo::filter::<{ stereo::PEAK }, true>(cpu, ram),
+        121 => stereo::filter::<{ stereo::LOW }, false>(cpu, ram),
+        122 => stereo::filter::<{ stereo::BAND }, false>(cpu, ram),
+        123 => stereo::filter::<{ stereo::HIGH }, false>(cpu, ram),
+        124 => stereo::filter::<{ stereo::NOTCH }, false>(cpu, ram),
+        125 => stereo::filter::<{ stereo::PEAK }, false>(cpu, ram),
+        126 => stereo::feedback_lines(cpu, ram),
+        127 => stereo::crossed_lines(cpu, ram),
+        128 => stereo::shifter::<2>(cpu, ram),
+        129 => stereo::faded_delay::<2>(cpu, ram),
+        130 => stereo::split::<{ stereo::APART }, 2>(cpu, ram),
+        131 => stereo::lofi::<2>(cpu, ram),
+        132 => stereo::limiter::<2>(cpu, ram),
+        133 => stereo::compressor(cpu, ram),
+        134 => stereo::bent::<true>(cpu, ram),
+        135 => stereo::bent::<false>(cpu, ram),
+        136 => stereo::moving_delay(cpu, ram),
+        137 => stereo::split::<{ stereo::IN_ROW }, 1>(cpu, ram),
+        138 => stereo::split::<{ stereo::BANDS }, 1>(cpu, ram),
+        139 => stereo::split::<{ stereo::IN_ROW }, 2>(cpu, ram),
+        140 => stereo::split::<{ stereo::BANDS }, 2>(cpu, ram),
+        141 => grains::turns::<1, false, { grains::ONCE }>(cpu, ram),
+        142 => grains::turns::<1, false, { grains::ROUND }>(cpu, ram),
+        143 => grains::turns::<1, false, { grains::TURNS }>(cpu, ram),
+        144 => grains::turns::<1, true, { grains::ONCE }>(cpu, ram),
+        145 => grains::turns::<1, true, { grains::ROUND }>(cpu, ram),
+        146 => grains::turns::<1, true, { grains::TURNS }>(cpu, ram),
+        147 => grains::turns::<2, false, { grains::ONCE }>(cpu, ram),
+        148 => grains::turns::<2, false, { grains::ROUND }>(cpu, ram),
+        149 => grains::turns::<2, false, { grains::TURNS }>(cpu, ram),
+        150 => grains::turns::<2, true, { grains::ONCE }>(cpu, ram),
+        151 => grains::turns::<2, true, { grains::ROUND }>(cpu, ram),
+        152 => grains::turns::<2, true, { grains::TURNS }>(cpu, ram),
+        153 => grains::plain::<false, false>(cpu, ram),
+        154 => grains::plain::<false, true>(cpu, ram),
+        155 => grains::plain::<true, false>(cpu, ram),
+        156 => grains::plain::<true, true>(cpu, ram),
+        157 => vc2::sound_bands(cpu, ram),
+        158 => vc2::voice_bands(cpu, ram),
+        159 => vc2::spoken(cpu, ram),
+        160 => vc2::loud_bands(cpu, ram),
+        161 => vc2::sound_frame(cpu, ram),
         _ => None,
     }
 }
@@ -909,111 +1016,6 @@ fn comb(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
     }
     cpu.r[13] = 0;
     Some(Done { pc: 0x8950_0f48, steps: 3330 })
-}
-
-/// One channel through a limiter that sees ten samples ahead, on both sides, in place. The OS has another for two
-/// channels (894fe67e), which no patch that was tried uses.
-/// `r4` the state, `r5` its targets, `r7` the frames.
-fn limiter(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
-    /// Samples from what it sees to what it gives.
-    const AHEAD: usize = 10;
-    let fixed = Part::<12>::load(ram, 0x894f_e4e0)?;
-    let mut s = Part::<0xd8>::load(ram, cpu.r[4])?;
-    let targets = Part::<0x18>::load(ram, cpu.r[5])?;
-    let mut frames = Part::<{ STEP * 8 }>::load(ram, cpu.r[7])?;
-    let (size, smooth, glide) = (usize::try_from(fixed.h(0)).ok()?, fixed.f(4), fixed.f(8));
-    let last = usize::try_from(s.i(4)).ok()?;
-    if size < AHEAD + STEP || last >= size {
-        return None;
-    }
-    // Each value on its way to its target.
-    let [fall, rise, knee, level] = [(0xd0, 0xc), (0xd4, 0x10), (0xcc, 0x8), (0xa0, 0x14)].map(|(at, to)| {
-        let v = fma(glide, targets.f(to) - s.f(at), s.f(at));
-        s.put(at, v);
-        v
-    });
-    let above = s.f(0x8c);
-    let rest = 1.0 - above;
-    // The first sample goes to `first`; the samples given start ten before.
-    let first = if last + 1 >= size { 0 } else { last + 1 };
-    let from = if first >= AHEAD { first - AHEAD } else { first + size - AHEAD };
-    let ring = s.i(8).cast_unsigned();
-    let place = |at: usize| ring.wrapping_add(4 * at as u32);
-    // The ring's samples before these, and these.
-    let mut line = [0u8; 4 * (AHEAD + STEP)];
-    let (old, new) = line.split_at_mut(4 * AHEAD);
-    let whole = AHEAD.min(size - from);
-    ram.load_some(place(from), &mut old[..4 * whole])?;
-    if whole < AHEAD {
-        ram.load_some(place(0), &mut old[4 * whole..])?;
-    }
-    for (n, new) in new.chunks_exact_mut(4).enumerate() {
-        new.copy_from_slice(&frames.bytes[8 * n..][..4]);
-    }
-    let whole = STEP.min(size - first);
-    ram.store_some(place(first), &new[..4 * whole]);
-    if whole < STEP {
-        ram.store_some(place(0), &new[4 * whole..]);
-    }
-    let at = |n: usize| f32::from_le_bytes(line[4 * n..4 * n + 4].try_into().expect("four bytes"));
-    let (mut gain, mut soft) = (s.f(0x90), s.f(0x94));
-    for n in 0..STEP {
-        let loud = at(AHEAD + n).abs();
-        let allowed = if loud > knee { fma(rest, knee, loud * above) } else { loud };
-        let given = loud * gain;
-        let by = if allowed > given { rise } else { fall };
-        gain = fma(allowed - given, by, gain);
-        soft = fma(gain - soft, smooth, soft);
-        let v = at(n) * soft * level;
-        frames.put(8 * n, v);
-        frames.put(8 * n + 4, v);
-    }
-    s.put(0x90, gain);
-    s.put(0x94, soft);
-    s.set(4, ((last + STEP) % size) as i32);
-    s.store(ram);
-    frames.store(ram);
-    Some(Done { pc: cpu.pr, steps: 1363 })
-}
-
-/// One channel made coarse, on both sides, in place: through a filter, kept for some samples, in few steps, through
-/// a second filter, and mixed with what came in. `r4` the state, `r7` the frames.
-fn lofi(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
-    const UNIT: f32 = 1.0 / 32768.0;
-    let mut s = Part::<0xcc>::load(ram, cpu.r[4])?;
-    let mut frames = Part::<{ STEP * 8 }>::load(ram, cpu.r[7])?;
-    let keep = i32::from(s.bytes[1].cast_signed());
-    let [mut open, mut wet]: [f32; 2] = s.floats(0xbc);
-    let steps = [(s.f(0xa4) - open) * s.f(0xc4), (s.f(0xa8) - wet) * s.f(0xc8)];
-    let [first, coarse, fine]: [f32; 3] = s.floats(0x94);
-    let [mut b1, mut l1, mut b2, mut l2, mut b3, mut l3]: [f32; 6] = s.floats(0x1c);
-    let mut kept = 0.0;
-    for n in 0..STEP {
-        // The OS's loop does four samples at once, and all four have the number of the first.
-        if n % 4 == 0 {
-            open += steps[0];
-            wet += steps[1];
-        }
-        let x = frames.f(8 * n);
-        l1 = fma(first, b1, l1);
-        b1 = fma(first, x - l1 - b1, b1);
-        l2 = fma(first, b2, l2);
-        b2 = fma(first, l1 - l2 - b2, b2);
-        if keep & (n as i32 & !3) == 0 {
-            kept = l2;
-        }
-        let step = whole(kept * fine * UNIT) as f32;
-        l3 = fma(open, b3, l3);
-        b3 = fma(open, step * coarse * 32768.0 - l3 - b3, b3);
-        let y = fma(wet, l3, (1.0 - wet) * x);
-        frames.put(8 * n, y);
-        frames.put(8 * n + 4, y);
-    }
-    s.put_all(0xbc, &[open, wet]);
-    s.put_all(0x1c, &[b1, l1, b2, l2, b3, l3]);
-    s.store(ram);
-    frames.store(ram);
-    Some(Done { pc: cpu.pr, steps: 1389 })
 }
 
 /// A number without its fraction as FTRC has it.
@@ -2034,12 +2036,13 @@ fn shaped(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
     Some(Done { pc: cpu.pr, steps: 530 })
 }
 
-/// The peaks of a stereo sound in whole numbers, for the meters. `r4` where they are, `r5` the sound.
+/// The peaks of a stereo sound in whole numbers, for the meters. `r4` where they are, `r5` the sound. The OS looks at
+/// every second frame, and so as far again past the sound's end.
 fn peaks(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
     let mut top = Part::<8>::load(ram, cpu.r[4].wrapping_add(0x138))?;
-    let sound = Part::<{ STEP * 8 }>::load(ram, cpu.r[5].wrapping_add(8))?;
+    let sound = Part::<{ STEP * 16 - 8 }>::load(ram, cpu.r[5].wrapping_add(8))?;
     for c in [0, 4] {
-        let most = (0..STEP).fold(top.i(c), |most, i| most.max(sound.i(8 * i + c).wrapping_abs()));
+        let most = (0..STEP).fold(top.i(c), |most, i| most.max(sound.i(16 * i + c).wrapping_abs()));
         top.set(c, most);
     }
     top.store(ram);
@@ -2321,96 +2324,6 @@ fn short_line(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
     cpu.r[9] = 0;
     cpu.r[10] = ((first + STEP - 1) % size) as u32;
     Some(Done { pc: 0x894f_a9ca, steps: 2150 })
-}
-
-/// A frequency shifter: the sound and the same a quarter of a turn on, from a filter of 32 weights at every other
-/// sample, each times a sine. The shift glides every four samples.
-fn shifter(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
-    const TAPS: usize = 32;
-    /// Samples before the first that the filter sees.
-    const PAST: usize = 2 * TAPS - 2;
-    let size = usize::try_from(cpu.r[13].cast_signed()).ok()?;
-    let last = usize::try_from(cpu.r[12].cast_signed()).ok()?;
-    if cpu.r[8] as usize != STEP || cpu.r[10] != 0 || size < PAST + STEP || last >= size {
-        return None;
-    }
-    let line = Part::<4>::load(ram, cpu.r[4].wrapping_add(8))?.i(0).cast_unsigned();
-    let consts = Part::<8>::load(ram, cpu.r[14].wrapping_add(8))?;
-    let weights: [f32; TAPS] = Part::<{ 4 * TAPS }>::load(ram, consts.i(0).cast_unsigned())?.floats(0);
-    let turn = consts.f(4);
-    let sine = Part::<{ 4 * 130 }>::load(ram, cpu.r[1])?;
-    let mut frames = Part::<{ STEP * 8 }>::load(ram, cpu.r[7])?;
-    let first = if last + 1 >= size { 0 } else { last + 1 };
-    // The past, then the step.
-    let mut x = [0f32; PAST + STEP];
-    let from = (first + size - PAST) % size;
-    let (a, b) = x.split_at_mut(PAST.min(size - from));
-    for (at, part) in [(from, a), (0, b)] {
-        let n = part.len().min(PAST);
-        let mut bytes = [0u8; 4 * PAST];
-        ram.load_some(line.wrapping_add(4 * at as u32), &mut bytes[..4 * n])?;
-        for (x, b) in part[..n].iter_mut().zip(bytes.as_chunks::<4>().0) {
-            *x = f32::from_le_bytes(*b);
-        }
-    }
-    let known = PAST.min(size - from);
-    if known < PAST {
-        x[PAST..].fill(0.0);
-    }
-    for i in 0..STEP {
-        x[PAST + i] = frames.f(8 * i);
-    }
-    let bank = banks(cpu)[0];
-    let mut f = regs(cpu, bank);
-    let (mut speed, mut side) = (0.0, 0.0);
-    for i in 0..STEP {
-        if i % 4 == 0 {
-            f[1] += f[4];
-            f[2] += f[12];
-            (speed, side) = if 0.0 > f[1] { (-f[1], 1.0) } else { (f[1], -1.0) };
-        }
-        let at = |back: usize| x[PAST + i - back];
-        // The weights of samples that came later in the group are added last, as the OS does it.
-        let late = i % 4 / 2;
-        let odd = i % 4 % 2;
-        let skip = late + odd;
-        let mut turned = 0.0;
-        for k in skip..TAPS {
-            turned = fma(weights[k], at(2 * k), turned);
-        }
-        for k in (0..skip).rev() {
-            turned = fma(weights[k], at(2 * k), turned);
-        }
-        let straight = at(TAPS - 1);
-        f[8] += speed;
-        if f[8] > 1.0 {
-            f[8] -= 1.0;
-        }
-        let place = f[8] * turn;
-        let n = whole(place);
-        let part = place - n as f32;
-        let read = |n: i32| {
-            let n = usize::try_from(n).ok().filter(|n| *n < 129)?;
-            Some(fma(part, sine.f(4 * n + 4), (1.0 - part) * sine.f(4 * n)))
-        };
-        let across = read(n)?;
-        let along = read(if n + 32 > 127 { n + 32 - 128 } else { n + 32 })?;
-        let wet = fma(side, straight * along, turned * (2.0 * across)) * f[2];
-        let y = (1.0 - f[2]) * x[PAST + i] + wet;
-        frames.put(8 * i, y);
-        frames.put(8 * i + 4, y);
-    }
-    (f[5], f[6]) = (speed, side);
-    let new: [f32; STEP] = std::array::from_fn(|i| x[PAST + i]);
-    put_line(ram, line, size, first, &new);
-    frames.store(ram);
-    put_regs(cpu, bank, &f);
-    let end = (first + STEP - 1) % size;
-    cpu.r[7] = cpu.r[7].wrapping_add(8 * (STEP as u32 - 1));
-    cpu.r[10] = STEP as u32;
-    cpu.r[11] = 4 * ((end + size - (TAPS - 1)) % size) as u32;
-    cpu.r[12] = end as u32;
-    Some(Done { pc: 0x894f_de56, steps: 6200 })
 }
 
 /// Within -`top` and what the phase allows.
@@ -3675,114 +3588,6 @@ fn one_pole<const HIGH: bool>(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done>
     Some(Done { pc: cpu.pr, steps: 260 })
 }
 
-/// A filter of four poles below one cutoff and one of four poles above the other, added. `r4` the state, `r5` the samples,
-/// `FR1` and `FR2` the cutoffs, `FR4` and `FR5` their steps every four samples, `FR6` and `FR7` the resonances.
-fn split(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
-    let mut frames = in_place(cpu, ram, 5)?;
-    let mut s = Part::<0xc4>::load(ram, cpu.r[4])?;
-    let f = regs(cpu, banks(cpu)[0]);
-    let (mut below, mut above, damp, damp2) = (f[1], f[2], f[6], f[7]);
-    let [mut b1, mut l1, mut b2, mut l2, mut b3, mut l3, mut b4, mut l4]: [f32; 8] = s.floats(0x1c);
-    for i in 0..STEP {
-        if i % 4 == 0 {
-            below += f[4];
-            above += f[5];
-        }
-        let x = frames.f(8 * i);
-        l1 = fma(below, b1, l1);
-        b1 = fma(below, fma(damp, b1, x * damp - l1), b1);
-        l2 = fma(below, b2, l2);
-        b2 = fma(below, fma(damp, b2, l1 - l2), b2);
-        l3 = fma(above, b3, l3);
-        let high = fma(damp2, b3, x * damp2 - l3);
-        b3 = fma(above, high, b3);
-        l4 = fma(above, b4, l4);
-        let high = fma(damp2, b4, high - l4);
-        b4 = fma(above, high, b4);
-        let y = high + l2;
-        frames.put(8 * i, y);
-        frames.put(8 * i + 4, y);
-    }
-    frames.store(ram);
-    s.put_all(0x1c, &[b1, l1, b2, l2, b3, l3, b4, l4]);
-    s.put_all(0xbc, &[below, above]);
-    s.store(ram);
-    Some(Done { pc: cpu.pr, steps: 1230 })
-}
-
-/// A delay whose new length fades in. `r4` the state, `r7` the samples.
-fn faded_delay(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
-    const SIZE: i32 = 3267;
-    let mut frames = in_place(cpu, ram, 7)?;
-    let mut s = Part::<0xe8>::load(ram, cpu.r[4])?;
-    let (mut at, line) = (s.i(4), s.i(8).cast_unsigned());
-    let (mut low, share) = (s.f(0x34), s.f(0x38));
-    // The OS has this only once a block.
-    let level = s.f(0xc0) + (s.f(0xa8) - s.f(0xc0)) * s.f(0xc8);
-    let (mut old, new) = (s.f(0xbc), s.f(0xd8));
-    let (mut part, next, mut fade) = (s.f(0xdc), s.f(0xe0), s.f(0xe4));
-    let (from, to) = (old as i32, new as i32);
-    let good = |d: i32| (0..SIZE - 1).contains(&d);
-    if !good(from) || !good(to) || !(-1..SIZE).contains(&at) || line & PHYS & 3 != 0 || overlap(line, 4 * SIZE as usize, cpu.r[7], 8 * STEP) || overlap(line, 4 * SIZE as usize, s.at, 0xe8) {
-        return None;
-    }
-    ram.load_some(line, &mut [0])?;
-    ram.load_some(line.wrapping_add(4 * SIZE.cast_unsigned() - 1), &mut [0])?;
-    let place = |p: i32| line.wrapping_add(4 * p.rem_euclid(SIZE).cast_unsigned());
-    // How many of `n` samples from `p` on come before the line's end.
-    let before_end = |p: i32, n: usize| n.min((SIZE - p.rem_euclid(SIZE)) as usize);
-    let start = (at + 1) % SIZE;
-    // What each delay reads in this block: entry i and the one after it for frame i.
-    let mut window = |d: i32| -> Option<[f32; STEP + 1]> {
-        let (p, mut bytes) = (start - d - 1, [0u8; 4 * (STEP + 1)]);
-        let (a, b) = bytes.split_at_mut(4 * before_end(p, STEP + 1));
-        ram.load_some(place(p), a)?;
-        if !b.is_empty() {
-            ram.load_some(line, b)?;
-        }
-        Some(std::array::from_fn(|i| f32::from_le_bytes([bytes[4 * i], bytes[4 * i + 1], bytes[4 * i + 2], bytes[4 * i + 3]])))
-    };
-    let (mut a, mut b) = (window(from)?, window(to)?);
-    let (from, to) = (from as usize, to as usize);
-    let mut made = [0u8; 4 * STEP];
-    for i in 0..STEP {
-        let pair = |w: &[f32; STEP + 1]| w[i + 1] * (1.0 - part) + w[i] * part;
-        let (x, y) = (pair(&a), pair(&b));
-        let high = frames.f(8 * i) - low;
-        low = fma(high, share, low);
-        made[4 * i..4 * i + 4].copy_from_slice(&high.to_le_bytes());
-        // A delay shorter than the block hears what the block itself wrote.
-        if let Some(w) = a.get_mut(i + from + 1) {
-            *w = high;
-        }
-        if let Some(w) = b.get_mut(i + to + 1) {
-            *w = high;
-        }
-        let y = (x * (1.0 - fade) + y * fade) * level + high;
-        frames.put(8 * i, y);
-        frames.put(8 * i + 4, y);
-        fade += f32::from_bits(0x3b03_126e);
-        if fade > 1.0 {
-            fade = 1.0;
-            old = new;
-            part = next;
-        }
-    }
-    let (a, b) = made.split_at(4 * before_end(start, STEP));
-    ram.store_some(place(start), a);
-    if !b.is_empty() {
-        ram.store_some(line, b);
-    }
-    at = (start + STEP as i32 - 1) % SIZE;
-    frames.store(ram);
-    s.set(4, at);
-    s.put(0x34, low);
-    s.put_all(0xbc, &[old, level]);
-    s.put(0xe4, fade);
-    s.store(ram);
-    Some(Done { pc: cpu.pr, steps: 2600 })
-}
-
 /// Where the player of a plain sample is between two frames, and the level it plays at.
 struct Reader {
     count: usize,
@@ -4369,6 +4174,122 @@ fn distortion<const BOTH: bool>(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Don
     Some(Done { pc: cpu.pr, steps: if BOTH { 2900 } else { 1500 } })
 }
 
+
+/// What the OS saves of the code an interrupt came in: FR11 to FR0, PR and R7 to R0, from the lowest address up. Below
+/// them are SPC, SSR, FPSCR and FPUL.
+const SAVED: usize = 12 + 1 + 8;
+/// All it takes of the stack for an interrupt, its own two words included.
+const FRAME: u32 = 4 * (SAVED as u32 + 8);
+
+/// The start of every interrupt, up to its handler: saves the registers, finds the handler by the event's code and
+/// lets the interrupts above it in again.
+fn interrupt(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let at = cpu.r[15].wrapping_sub(FRAME);
+    let bank = cpu.fbank();
+    let place = cpu.ccn.intevt.wrapping_sub(0x1c0) >> 5;
+    let index = i32::from(place as i16);
+    let level = i32::from(i8::from_le_bytes(ram.load(0x8806_1490u32.wrapping_add_signed(index))?));
+    let handler = u32::from_le_bytes(ram.load(0x8806_1354u32.wrapping_add_signed(4 * index))?);
+    let mut frame = [0u32; FRAME as usize / 4];
+    // The two words on top hold the place and the level in their lower halves.
+    frame[0] = cpu.fpul & 0xffff_0000 | place & 0xffff;
+    frame[1] = cpu.fpscr & 0xffff_0000 | level.cast_unsigned() & 0xffff;
+    // Two words the OS only steps over.
+    for (i, w) in frame.iter_mut().enumerate().take(4).skip(2) {
+        *w = u32::from_le_bytes(ram.load(at + 4 * i as u32)?);
+    }
+    frame[4..8].copy_from_slice(&[cpu.spc, cpu.ssr, cpu.fpscr, cpu.fpul]);
+    for i in 0..12 {
+        frame[19 - i] = cpu.fr[bank][i];
+    }
+    frame[20] = cpu.pr;
+    for i in 0..8 {
+        frame[28 - i] = cpu.r[i];
+    }
+    ram.load_some(at + FRAME - 1, &mut [0])?;
+    store_words(ram, at, &frame);
+    let status = (cpu.sr & 0xefff_ff0f).wrapping_add_signed(level << 4);
+    cpu.r[..3].copy_from_slice(&[(4 * index).cast_unsigned(), 0xefff_ff0f, place]);
+    cpu.r[4..7].copy_from_slice(&[status, 0x8806_1354, handler]);
+    cpu.r[15] = at;
+    cpu.pr = 0x8800_066e;
+    cpu.set_sr(status);
+    Some(Done { pc: handler, steps: 56 })
+}
+
+/// The end of every interrupt, from the handler's return on.
+fn interrupt_end(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let at = cpu.r[15];
+    let frame: [u32; FRAME as usize / 4] = load_words(ram, at)?;
+    let status = frame[6] & FPSCR;
+    if status & SINGLE_MOVES != 0 {
+        return None;
+    }
+    cpu.fpscr = status;
+    cpu.fpul = frame[7];
+    let bank = cpu.fbank();
+    for i in 0..12 {
+        cpu.fr[bank][i] = frame[19 - i];
+    }
+    cpu.pr = frame[20];
+    for i in 0..8 {
+        cpu.r[i] = frame[28 - i];
+    }
+    cpu.r[15] = at.wrapping_add(FRAME);
+    (cpu.spc, cpu.ssr) = (frame[4], frame[5]);
+    cpu.set_sr(frame[5]);
+    Some(Done { pc: frame[4], steps: 38 })
+}
+
+/// From one task to another: `r4` is where the first one's stack pointer goes, `r5` where the other's is.
+fn next_task(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let at = cpu.r[15].wrapping_sub(72);
+    let bank = cpu.fbank();
+    let mut out = [0u32; 18];
+    out[..4].copy_from_slice(&cpu.fr[bank][12..]);
+    out[4..9].copy_from_slice(&[cpu.fpscr, cpu.gbr, cpu.mach, cpu.macl, cpu.pr]);
+    out[9..16].copy_from_slice(&cpu.r[8..15]);
+    out[16..].copy_from_slice(&[cpu.pr, cpu.sr]);
+    let other = u32::from_le_bytes(ram.load(cpu.r[5])?);
+    if overlap(at, 72, other, 72) || overlap(at, 72, cpu.r[5], 4) || overlap(cpu.r[4], 4, other, 72) || overlap(cpu.r[4], 4, cpu.r[5], 4) {
+        return None;
+    }
+    let new: [u32; 18] = load_words(ram, other)?;
+    if new[4] & SINGLE_MOVES != 0 {
+        return None;
+    }
+    ram.load_some(at, &mut [0; 72])?;
+    ram.load::<4>(cpu.r[4])?;
+    store_words(ram, at, &out);
+    ram.store(cpu.r[4], &at.to_le_bytes());
+    cpu.fr[bank][12..].copy_from_slice(&new[..4]);
+    cpu.fpscr = new[4] & FPSCR;
+    (cpu.gbr, cpu.mach, cpu.macl, cpu.pr) = (new[5], new[6], new[7], new[8]);
+    cpu.r[8..15].copy_from_slice(&new[9..16]);
+    cpu.r[15] = other.wrapping_add(72);
+    (cpu.spc, cpu.ssr) = (new[16], new[17]);
+    cpu.set_sr(new[17]);
+    Some(Done { pc: new[16], steps: 39 })
+}
+
+/// The bits of FPSCR that are there, and the one that makes a move of a register two words long.
+const FPSCR: u32 = sh4::cpu::fpscr::VALID;
+const SINGLE_MOVES: u32 = 0x0010_0000;
+
+fn load_words<const N: usize>(ram: &mut impl Ram, at: u32) -> Option<[u32; N]> {
+    let mut bytes = [0; 128];
+    ram.load_some(at, &mut bytes[..4 * N])?;
+    Some(std::array::from_fn(|i| u32::from_le_bytes([bytes[4 * i], bytes[4 * i + 1], bytes[4 * i + 2], bytes[4 * i + 3]])))
+}
+
+/// At most 32 of them.
+fn store_words(ram: &mut impl Ram, at: u32, words: &[u32]) {
+    let mut bytes = [0; 128];
+    for (b, w) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(words) {
+        *b = w.to_le_bytes();
+    }
+    ram.store_some(at, &bytes[..4 * words.len()]);
+}
 
 /// The filter of four poles, each `KIND` with another sum of them as its output: one channel on both sides, in
 /// place. Cutoff and resonance glide every four samples.
@@ -5593,7 +5514,13 @@ pub(crate) fn check(cpu: &mut Cpu, board: &mut Board) -> Option<Checked> {
         0x8952_f3fc => &[0, 1],
         _ => &[],
     };
-    let arrived = there(cpu) && given.iter().all(|&r| cpu.r[r] == end.r[r]);
+    // Those that leave the whole CPU as they say.
+    let all = |c: &Cpu| {
+        let status = [c.sr, c.ssr, c.spc, c.sgr, c.gbr, c.vbr, c.mach, c.macl, c.pr, c.fpscr, c.fpul];
+        (c.r, c.r_bank, c.fr, status)
+    };
+    let whole = !matches!(pc, 0x8800_0600 | 0x8800_066e | 0x8801_0fe0) || all(cpu) == all(&end);
+    let arrived = there(cpu) && whole && given.iter().all(|&r| cpu.r[r] == end.r[r]);
     let mut regs = Vec::new();
     for bank in 0..2 {
         for i in 0..16 {

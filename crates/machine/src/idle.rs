@@ -716,6 +716,56 @@ impl Footprint {
 /// Most RAM bytes a [`CachedProof`] keeps; a larger footprint is not cached.
 const MAX_CACHED_BYTES: u32 = 4096;
 
+/// Where the OS counts milliseconds.
+const CLOCK: u32 = 0x080f_3ce4;
+/// The time from which the kernel's part of its waiting loop counts.
+const KERNEL_SINCE: u32 = 0x080f_21c8;
+/// The milliseconds after which the system's part of the loop has something to do.
+const SYSTEM_WAIT: u32 = 1000;
+/// Where the steps of the OS's waiting loop are counted from.
+const WAITING_HEAD: u32 = 0x8800_cca6;
+/// How many steps it has, and which of them are in the part that each system has for itself.
+const WAITING_STEPS: usize = 54;
+const SYSTEM_STEPS: [std::ops::Range<usize>; 2] = [15..21, 25..37];
+/// The sum of the steps and their opcodes (see [`waiting`]).
+const WAITING: u64 = 0x19ea_e1f6_2792_2673;
+
+/// The OS's waiting loop (see [`CachedProof::clock_moved`]).
+#[derive(Clone, Copy, Debug)]
+struct Waiting {
+    /// The step at which the iteration begins, counted from [`WAITING_HEAD`].
+    first: usize,
+    /// The time from which the system's part counts.
+    since: u32,
+}
+
+/// Whether the steps are those of the OS's waiting loop. V-Synth and VC-2 have the kernel's part in common,
+/// and the same instructions at other places in their own. That of VC-1 is shorter, and is replayed like any loop.
+fn waiting(pcs: &[u32], board: &Board) -> Option<Waiting> {
+    let word = |at: u32| board.ram_slice(crate::board::phys(at), 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    if pcs.len() != WAITING_STEPS {
+        return None;
+    }
+    let head = pcs.iter().position(|&pc| pc == WAITING_HEAD)?;
+    let step = |i: usize| pcs[(head + i) % WAITING_STEPS];
+    // Without what the systems do not have in common: where a constant is, how far a jump goes, the stack's size.
+    let plain = |op: u32| if op >> 12 == 0xd || matches!(op >> 8, 0x8b | 0x7f) { op & 0xff00 } else { op };
+    let mut sum = 0u64;
+    for i in 0..WAITING_STEPS {
+        let code = word(step(i))?;
+        let place = if SYSTEM_STEPS.iter().any(|s| s.contains(&i)) { i as u32 } else { step(i) };
+        let code = plain(code & 0xffff) | plain(code >> 16) << 16;
+        sum = (sum ^ (u64::from(place) << 32 | u64::from(code))).wrapping_mul(0x9e37_79b9_7f4a_7c15).rotate_left(23);
+    }
+    if sum != WAITING {
+        return None;
+    }
+    // `mov.l @(disp,pc),r4`, with the address of the time.
+    let at = step(SYSTEM_STEPS[1].start);
+    let since = crate::board::phys(word((at & !3) + 4 + 4 * (word(at)? & 0xff))?);
+    Some(Waiting { first: (WAITING_STEPS - head) % WAITING_STEPS, since })
+}
+
 /// An accepted proof, kept to skip the same loop again without executing it (see the module docs).
 #[derive(Clone, Debug)]
 pub struct CachedProof {
@@ -745,6 +795,8 @@ pub struct CachedProof {
     code_bytes: Vec<(u32, Vec<u8>)>,
     /// `Board::code_gen()` when this proof was built.
     code_gen: u64,
+    /// Whether this is the OS's waiting loop.
+    waits: Option<Waiting>,
     /// Whether every instruction lies on a page marked as code, so that `code_gen` tells whether one changed.
     marked: bool,
 }
@@ -820,8 +872,10 @@ impl CachedProof {
             }
         };
         let marked = pcs.iter().all(|&pc| [pc, pc.wrapping_add(2)].iter().all(|&a| board.is_code_page_marked(crate::board::phys(a))));
+        let waits = waiting(&pcs, board);
         Some(Self {
             head: start.pc,
+            waits,
             start,
             live_in: uses.live_in,
             written: if strict { 0 } else { uses.written },
@@ -858,6 +912,49 @@ impl CachedProof {
             || self.code_bytes.iter().all(|(lo, copy)| board.ram_slice(*lo, copy.len()) == Some(copy.as_slice()))
     }
 
+    /// [`CachedProof::replay`] for the OS's own waiting loop, without running it: nothing it reads is other than it was,
+    /// but for the clock. It compares how long ago two times are, and takes another way only when one is too long ago.
+    /// What it has in R0 and R6 is the clock, how long ago one of the times is, or the same in each iteration.
+    fn clock_moved(&mut self, cpu: &Cpu, board: &Board) -> bool {
+        let Some(Waiting { first, since }) = self.waits else { return false };
+        let word = |at: u32| board.ram_slice(at, 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+        let (Some(now), Some(system), Some(kernel)) = (word(CLOCK), word(since), word(KERNEL_SINCE)) else { return false };
+        let (system, kernel) = (now.wrapping_sub(system), now.wrapping_sub(kernel));
+        let r0 = match first {
+            0..=9 | 43.. => kernel,
+            10..=24 => self.start.r[0],
+            29..=39 => system,
+            _ => now,
+        };
+        let r6 = if matches!(first, 24..=26 | 39..=41) { self.start.r[6] } else { now };
+        let may = MayDiffer { r: self.may.r | 1 | 1 << 6, ..self.may };
+        // What the iteration writes, it leaves as the last one did.
+        let left = (0..16).all(|i| i == 0 || i == 6 || self.written >> i & 1 == 0 || cpu.r[i] == self.start.r[i]);
+        if system > SYSTEM_WAIT || kernel > cpu.r[14] || (cpu.r[0], cpu.r[6]) != (r0, r6) || !left || !cpu.same_state_except(&self.start, may) {
+            return false;
+        }
+        let clock = CLOCK..CLOCK + 4;
+        let same = self.data_bytes.iter().all(|(lo, copy)| {
+            let Some(ram) = board.ram_slice(*lo, copy.len()) else { return false };
+            if *lo >= clock.end || *lo + copy.len() as u32 <= clock.start {
+                return ram == copy.as_slice();
+            }
+            (*lo..).zip(ram.iter().zip(copy)).all(|(at, (now, then))| clock.contains(&at) || now == then)
+        });
+        if !same {
+            return false;
+        }
+        for (lo, copy) in &mut self.data_bytes {
+            for (at, byte) in (*lo..).zip(copy) {
+                if clock.contains(&at) {
+                    *byte = now.to_le_bytes()[(at - clock.start) as usize];
+                }
+            }
+        }
+        self.start.clone_from(cpu);
+        true
+    }
+
     /// Whether the iteration, run from the machine now, takes the same steps and leaves everything as it is.
     /// Runs it on a copy of the CPU, with its stores kept beside the RAM: the conditions are those of an observed
     /// iteration (see the module docs), and every access lies in the footprint. When it holds, the proof becomes that of this iteration.
@@ -869,6 +966,9 @@ impl CachedProof {
             || cpu.is_sleeping()
         {
             return false;
+        }
+        if self.clock_moved(cpu, board) {
+            return true;
         }
         let mut c = cpu.clone();
         let mut bus = Replay { board, fp: &self.fp, stored: [(0, 0, 0); REPLAY_WORDS], len: 0, failed: false };
@@ -1127,6 +1227,70 @@ mod tests {
 
     fn access(write: bool, region: Region, addr: u32) -> Access {
         Access { pc: 0, addr, size: 4, write, value: 0, old: None, region }
+    }
+
+    #[test]
+    fn the_waiting_loop_goes_on_until_a_time_is_past() {
+        const SYSTEM: u32 = 0x0900_0000;
+        let mut board = Board::new(vec![0; 0x20000], crate::Model::VSynthXt, None);
+        let set = |board: &mut Board, at: u32, v: u32| {
+            let at = (at - 0x0800_0000) as usize;
+            board.xt_ram[at..at + 4].copy_from_slice(&v.to_le_bytes());
+        };
+        set(&mut board, CLOCK, 5000);
+        set(&mut board, SYSTEM, 4500);
+        set(&mut board, KERNEL_SINCE, 4990);
+        let proof = |first: usize, r0: u32, r6: u32| {
+            let mut start = Cpu::default();
+            (start.r[0], start.r[1], start.r[6], start.r[14]) = (r0, 17, r6, 1000);
+            CachedProof {
+                head: start.pc,
+                start,
+                live_in: 1 << 14,
+                written: 0b111_0111,
+                may: MayDiffer { r: !(1 << 14), ..MayDiffer::default() },
+                pcs: Vec::new(),
+                ends: Vec::new(),
+                n: 54,
+                len: 1,
+                instructions: 54,
+                fp: Footprint::default(),
+                data_bytes: vec![(CLOCK - 4, [[0; 4], 5000u32.to_le_bytes(), [0; 4]].concat())],
+                code_bytes: Vec::new(),
+                code_gen: 0,
+                waits: Some(Waiting { first, since: SYSTEM }),
+                marked: true,
+            }
+        };
+        // At each place the registers hold one of these, a millisecond later another.
+        for (first, r0, r6) in [(0, [10, 11], [5000, 5001]), (21, [7, 7], [5000, 5001]), (34, [500, 501], [5000, 5001]), (40, [5000, 5001], [9, 9])] {
+            let mut proof = proof(first, r0[0], r6[0]);
+            let mut cpu = proof.start.clone();
+            set(&mut board, CLOCK, 5000);
+            assert!(proof.clock_moved(&cpu, &board), "{first}");
+            set(&mut board, CLOCK, 5001);
+            assert!(!proof.clock_moved(&cpu, &board), "{first}: the registers are not those of this clock");
+            (cpu.r[0], cpu.r[6]) = (r0[1], r6[1]);
+            cpu.r[1] = 18;
+            assert!(!proof.clock_moved(&cpu, &board), "{first}: the iteration leaves 17 in r1");
+            cpu.r[1] = 17;
+            assert!(proof.clock_moved(&cpu, &board), "{first}");
+            set(&mut board, CLOCK + 4, 1);
+            assert!(!proof.clock_moved(&cpu, &board), "{first}: a word next to the clock is another");
+            set(&mut board, CLOCK + 4, 0);
+        }
+        // Either time may be the first that is past.
+        for (at, other) in [(SYSTEM, KERNEL_SINCE), (KERNEL_SINCE, SYSTEM)] {
+            set(&mut board, CLOCK, 5000);
+            set(&mut board, other, 4990);
+            set(&mut board, at, 4000);
+            let mut proof = proof(21, 7, 5000);
+            let mut cpu = proof.start.clone();
+            assert!(proof.clock_moved(&cpu, &board));
+            set(&mut board, CLOCK, 5001);
+            cpu.r[6] = 5001;
+            assert!(!proof.clock_moved(&cpu, &board));
+        }
     }
 
     #[test]
