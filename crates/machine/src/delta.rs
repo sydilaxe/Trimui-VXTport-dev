@@ -19,7 +19,7 @@
 //! | 32..36     | CRC-32 of the base payload                                     |
 //! | 36         | length `n` of the package tag (at most 255)                    |
 //! | 37..37+n   | package tag, UTF-8 (the caller's package identity, e.g. its SHA-256) |
-//! | rest       | zlib stream of operations over the pages in order: `0` + LEB128 count (a run of pages equal to the base at the same place); `1` + zigzag LEB128 shift + LEB128 count (a run equal to the base `shift` bytes away); `2` + LEB128 count + the pages' bytes (a run stored in the delta) |
+//! | rest       | packed (see [`crate::packed`]; a zlib stream in layout 1): operations over the pages in order: `0` + LEB128 count (a run of pages equal to the base at the same place); `1` + zigzag LEB128 shift + LEB128 count (a run equal to the base `shift` bytes away); `2` + LEB128 count + the pages' bytes (a run stored in the delta) |
 //!
 //! Why shifts: a length change in one serialized field moves every byte after it, so pages that
 //! are unchanged in content sit a few bytes away from their place in the base. Matching them at a
@@ -33,15 +33,15 @@ use std::fs::File;
 use std::io::{self, BufReader, Read, Write};
 use std::path::Path;
 
-use flate2::Compression;
 use flate2::read::ZlibDecoder;
-use flate2::write::ZlibEncoder;
 
-use crate::snapshot::{HEADER_LEN, MAGIC};
-use crate::{Machine, Model, SNAPSHOT_VERSION};
+use crate::snapshot::{HEADER_LEN, MAGIC, PACKED, Payload};
+use crate::{Machine, Model, SNAPSHOT_VERSION, packed};
 
 /// Delta layout version written after [`DELTA_MAGIC`].
-pub const DELTA_FORMAT: u32 = 1;
+pub const DELTA_FORMAT: u32 = 2;
+/// The layout before, which is still read.
+const STREAM_FORMAT: u32 = 1;
 /// Page size of the split. A page is the unit of comparison and of storage.
 pub const PAGE_SIZE: usize = 4096;
 /// File magic of a delta.
@@ -103,7 +103,7 @@ pub struct DeltaInfo {
 /// from, and a SHA-256 of a 200 MB state costs about a second on every save.
 #[must_use]
 pub fn checksum(bytes: &[u8]) -> u32 {
-    crc32fast::hash(bytes)
+    packed::crc(bytes)
 }
 
 /// The payload of a snapshot file: the bytes the snapshot's zlib stream holds, which are the
@@ -134,6 +134,11 @@ pub fn snapshot_payload_from(input: impl Read) -> io::Result<Vec<u8>> {
 pub fn snapshot_payload_reader<R: Read>(mut input: R) -> io::Result<impl Read + use<R>> {
     let mut header = [0u8; HEADER_LEN];
     input.read_exact(&mut header)?;
+    check_snapshot_header(&header)?;
+    Payload::new(input)
+}
+
+fn check_snapshot_header(header: &[u8; HEADER_LEN]) -> io::Result<()> {
     if header[..MAGIC.len()] != MAGIC[..] {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "not a V-Synth machine snapshot (bad magic)"));
     }
@@ -144,7 +149,30 @@ pub fn snapshot_payload_reader<R: Read>(mut input: R) -> io::Result<impl Read + 
             format!("snapshot format version {version} is not the current version {SNAPSHOT_VERSION}"),
         ));
     }
-    Ok(ZlibDecoder::new(input))
+    Ok(())
+}
+
+/// [`snapshot_payload_from`] for a whole file in memory, by all cores where its layout lets them. With it, whether
+/// it did: [`repacked`] makes such a file of an older one.
+///
+/// # Errors
+/// As [`snapshot_payload`].
+pub fn snapshot_payload_of(file: &[u8]) -> io::Result<(Vec<u8>, bool)> {
+    match file.split_first_chunk() {
+        Some((header, [PACKED, body @ ..])) => {
+            check_snapshot_header(header)?;
+            packed::unpack(body).map(|payload| (payload, true))
+        }
+        _ => snapshot_payload_from(file).map(|payload| (payload, false)),
+    }
+}
+
+/// The snapshot file that holds `payload`.
+#[must_use]
+pub fn repacked(payload: &[u8]) -> Vec<u8> {
+    let mut out = [&MAGIC[..], &SNAPSHOT_VERSION.to_le_bytes(), &[PACKED]].concat();
+    out.append(&mut packed::pack(payload));
+    out
 }
 
 /// The delta from `base` to `payload`, two state payloads (see [`Machine::payload`]). This is what
@@ -274,8 +302,11 @@ pub fn inspect(delta: &[u8]) -> Result<DeltaInfo, DeltaError> {
 /// describes may still not fit this build.
 #[must_use]
 pub fn intact(delta: &[u8]) -> bool {
-    let Ok((_, body_at)) = parse_header(delta) else { return false };
+    let Ok((info, body_at)) = parse_header(delta) else { return false };
     let Some(body) = delta.get(body_at..) else { return false };
+    if info.format != STREAM_FORMAT {
+        return packed::intact(body);
+    }
     let mut stream = ZlibDecoder::new(body);
     io::copy(&mut stream, &mut io::sink()).is_ok() && stream.total_in() as usize == body.len()
 }
@@ -511,14 +542,24 @@ fn locate(held: &[u8], at: usize, page: &[u8], at_page: usize, hint: isize) -> K
     if hint != 0 && matches(hint) {
         return Kind::Shifted(hint);
     }
-    for k in 1..=SHIFT_RANGE {
-        for d in [k, -k] {
-            if matches(d) {
-                return Kind::Shifted(d);
-            }
+    // The nearest place that starts as the page does, and goes on like it.
+    let Some((&first, _)) = page.split_first_chunk::<8>() else {
+        return (1..=SHIFT_RANGE).flat_map(|k| [k, -k]).find(|&d| matches(d)).map_or(Kind::Literal, Kind::Shifted);
+    };
+    let reach = SHIFT_RANGE.unsigned_abs();
+    let (from, to) = (at_page.saturating_sub(reach).max(at), at_page + reach + first.len());
+    let around = held.get(from - at..(to - at).min(held.len())).unwrap_or_default();
+    let mut best = Kind::Literal;
+    let mut nearest = isize::MAX;
+    for (i, _) in around.windows(first.len()).enumerate().filter(|(_, w)| *w == first) {
+        let d = (from + i) as isize - at_page as isize;
+        // The one behind comes after the one ahead at the same distance.
+        let far = 2 * d.abs() + isize::from(d < 0);
+        if d != 0 && far < nearest && matches(d) {
+            (best, nearest) = (Kind::Shifted(d), far);
         }
     }
-    Kind::Literal
+    best
 }
 
 /// Delta between two byte strings, page by page. The base may be shorter or longer than `current`;
@@ -589,9 +630,7 @@ impl Ops {
 /// A delta file: the header, then the compressed operations.
 fn finish_delta(body: &[u8], base_crc: u32, len: usize, crc: u32, package: &str) -> Vec<u8> {
     assert!(package.len() <= MAX_TAG_LEN, "package tag longer than {MAX_TAG_LEN} bytes");
-    let mut zw = ZlibEncoder::new(Vec::new(), Compression::fast());
-    zw.write_all(body).expect("writing to memory cannot fail");
-    let compressed = zw.finish().expect("finishing a zlib stream in memory cannot fail");
+    let compressed = packed::pack(body);
 
     let mut out = Vec::with_capacity(FIXED_HEADER_LEN + package.len() + compressed.len());
     out.extend_from_slice(DELTA_MAGIC);
@@ -633,14 +672,17 @@ fn apply_pages(base: Vec<u8>, delta: &[u8], package: &str) -> Result<Vec<u8>, De
     // The base's bytes just before the page being written, which the pages before it replaced.
     let mut before = [0u8; PAGE_SIZE];
 
-    let mut stream = ZlibDecoder::new(&delta[body_at..]);
-    let mut body = Vec::new();
     let max_body = pages * (PAGE_SIZE + 24) + 16;
-    (&mut stream)
-        .take(max_body as u64 + 1)
-        .read_to_end(&mut body)
-        .map_err(|e| DeltaError::Corrupt(e.to_string()))?;
-    if body.len() > max_body || stream.total_in() as usize != delta.len() - body_at {
+    let corrupt = |e: io::Error| DeltaError::Corrupt(e.to_string());
+    let (body, whole) = if info.format == STREAM_FORMAT {
+        let mut stream = ZlibDecoder::new(&delta[body_at..]);
+        let mut body = Vec::new();
+        (&mut stream).take(max_body as u64 + 1).read_to_end(&mut body).map_err(corrupt)?;
+        (body, stream.total_in() as usize == delta.len() - body_at)
+    } else {
+        (packed::unpack(&delta[body_at..]).map_err(corrupt)?, true)
+    };
+    if body.len() > max_body || !whole {
         return Err(DeltaError::Corrupt("operation stream longer than its page count, or trailing data".into()));
     }
 
@@ -722,7 +764,7 @@ fn parse_header(delta: &[u8]) -> Result<(DeltaInfo, usize), DeltaError> {
     }
     let u32_at = |at: usize| u32::from_le_bytes([delta[at], delta[at + 1], delta[at + 2], delta[at + 3]]);
     let format = u32_at(8);
-    if format != DELTA_FORMAT {
+    if !(STREAM_FORMAT..=DELTA_FORMAT).contains(&format) {
         return Err(DeltaError::Format(format!("layout version {format} (this build reads {DELTA_FORMAT})")));
     }
     let snapshot_version = u32_at(12);
@@ -992,5 +1034,31 @@ mod tests {
         let mut trailing = delta.clone();
         trailing.extend_from_slice(b"junk");
         assert!(Machine::from_delta(&base, &trailing, "pkg-a").is_err(), "trailing bytes are rejected");
+    }
+
+    #[test]
+    fn what_older_builds_wrote_is_read() {
+        use flate2::{Compression, write::ZlibEncoder};
+        let zlib = |bytes: &[u8]| {
+            let mut z = ZlibEncoder::new(Vec::new(), Compression::fast());
+            z.write_all(bytes).expect("written");
+            z.finish().expect("finished")
+        };
+        let base: Vec<u8> = (0..3 * PAGE_SIZE + 5).map(|i| (i / 7) as u8).collect();
+        let mut new = base.clone();
+        new[PAGE_SIZE + 3] ^= 1;
+        let delta = encode_pages(&base, &new, "tag");
+        let (_, at) = parse_header(&delta).expect("a header");
+        let mut old = [&delta[..at], &zlib(&packed::unpack(&delta[at..]).expect("unpacks"))].concat();
+        old[8] = 1;
+        assert!(intact(&old) && !intact(&old[..old.len() - 1]));
+        assert_eq!(apply_pages(base.clone(), &old, "tag").expect("applies"), new);
+
+        let header = [&MAGIC[..], &SNAPSHOT_VERSION.to_le_bytes()].concat();
+        let file = [header, zlib(&base)].concat();
+        assert_eq!(snapshot_payload_of(&file).expect("opens"), (base.clone(), false));
+        let file = repacked(&base);
+        assert_eq!(snapshot_payload_of(&file).expect("opens"), (base.clone(), true));
+        assert_eq!(snapshot_payload_from(&file[..]).expect("opens"), base);
     }
 }

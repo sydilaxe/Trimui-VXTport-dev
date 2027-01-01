@@ -2,7 +2,7 @@
 
 use std::fs::{self, File};
 use std::fmt::Write as _;
-use std::io::{self, Read};
+use std::io::{self, Read, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
@@ -167,7 +167,10 @@ fn write_sealed(target: &Path, hash: &str, plain: Vec<u8>) -> io::Result<()> {
     let mut tmp = target.as_os_str().to_owned();
     tmp.push(format!(".{}-{n}.tmp", std::process::id()));
     let tmp = PathBuf::from(tmp);
-    let result = fs::write(&tmp, sealed).and_then(|()| fs::rename(&tmp, target));
+    // On the card before it takes the old file's place: saved states need this file, and the power can go any time.
+    let result = File::create(&tmp)
+        .and_then(|mut f| f.write_all(&sealed).and_then(|()| f.sync_all()))
+        .and_then(|()| fs::rename(&tmp, target));
     if result.is_err() {
         let _ = fs::remove_file(&tmp);
     }
@@ -222,8 +225,13 @@ pub fn load_snapshot(path: &Path, hash: &str) -> io::Result<Machine> {
 /// # Errors
 /// As [`load_snapshot`], and `InvalidData` for a payload that is not of the current snapshot version.
 pub fn snapshot_payload(path: &Path, hash: &str) -> io::Result<Vec<u8>> {
-    let plain = open_snapshot(path, hash)?;
-    machine::delta::snapshot_payload_from(plain.as_slice())
+    let (payload, packed) = machine::delta::snapshot_payload_of(&open_snapshot(path, hash)?)?;
+    if !packed {
+        // An older build's: from now on it opens in a fraction of the time. The state in it is the same, so what was
+        // saved against it stays as it is, and when this fails, so does the file.
+        let _ = write_sealed(path, hash, machine::delta::repacked(&payload));
+    }
+    Ok(payload)
 }
 
 /// [`snapshot_payload`] as a stream: only the compressed bytes are held in memory.

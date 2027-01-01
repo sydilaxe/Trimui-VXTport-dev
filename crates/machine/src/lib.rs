@@ -22,6 +22,7 @@ pub mod video;
 pub use sh4_jit::cores;
 pub mod esp_thread;
 pub mod native;
+mod packed;
 pub mod par_voice;
 pub mod voice_mod;
 #[cfg(test)]

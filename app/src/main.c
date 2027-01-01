@@ -350,11 +350,13 @@ static void engine_stop(int keep)
     if (keep && state == VXT_READY) {
         char st[64], why[200] = "";
         state_path(st, sizeof st);
+        Uint32 t0 = SDL_GetTicks();
         int bad = 1; /* a card or sample operation may still run: a few seconds for it to end */
         for (int i = 0; i < 20 && (bad = vxt_save_state(vxt, st, why, sizeof why)) != 0; i++)
             SDL_Delay(250);
         if (bad)
             say(1, "the synth's memory was not kept: %s", why);
+        perf_log("APP", "the memory was %s in %u ms", bad ? "not kept" : "kept", (unsigned)(SDL_GetTicks() - t0));
     }
     vxt_stop(vxt);
     vxt = NULL;
