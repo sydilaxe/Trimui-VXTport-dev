@@ -3,6 +3,9 @@
 
 use super::*;
 
+/// The routine that runs while the OS moves two words at a time.
+pub(super) const WIDE: u32 = 0x893c_6894;
+
 /// The most filters of a bank.
 const MOST: usize = 72;
 
@@ -876,4 +879,314 @@ pub(super) fn share(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
     cpu.r[0] = cpu.r[8];
     cpu.pr = 0x893f_2056;
     Some(Done { pc: 0x893f_2122, steps: 155 })
+}
+
+/// The output gets a channel's sound, whose loudness moves by steps. `r6` the output, `r5` the sound, `r2` how many
+/// frames are left, `r14` the channel, which has the steps, `FR6` and `FR7` the loudness of each side.
+pub(super) fn mixed_in(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let frames = cpu.r[2] as usize;
+    if frames == 0 || frames > STEP {
+        return None;
+    }
+    let mut bytes = [0u8; 8 * STEP];
+    let bytes = &mut bytes[..8 * frames];
+    ram.load_some(cpu.r[5], bytes)?;
+    let steps: [f32; 2] = Part::<8>::load(ram, cpu.r[14].wrapping_add(0x68))?.floats(0);
+    let mut sum = [0u8; 8 * STEP];
+    ram.load_some(cpu.r[6], &mut sum[..8 * frames])?;
+    let bank = banks(cpu)[0];
+    let mut f = regs(cpu, bank);
+    let mut out = [0f32; 2 * STEP];
+    let both = bytes.as_chunks::<8>().0.iter().zip(sum.as_chunks::<8>().0);
+    for (out, (x, sum)) in out.as_chunks_mut::<2>().0.iter_mut().zip(both) {
+        let at = |b: &[u8; 8], c: usize| f32::from_le_bytes(b.as_chunks::<4>().0[c]);
+        *out = [fma(at(x, 0), f[6], at(sum, 0)), fma(at(x, 1), f[7], at(sum, 1))];
+        f[6] += steps[0];
+        f[7] += steps[1];
+    }
+    ram.store_floats(cpu.r[6], &out[..2 * frames]);
+    put_regs(cpu, bank, &f);
+    cpu.r[5] = cpu.r[5].wrapping_add(8 * frames as u32);
+    cpu.r[6] = cpu.r[6].wrapping_add(8 * frames as u32);
+    (cpu.r[0], cpu.r[2]) = (0x6c, 0);
+    Some(Done { pc: 0x893b_26ce, steps: 19 * frames as u64 })
+}
+
+/// The meters: the highest of 32 frames at each of the three inputs. `r4` what has them, `r5` the frames.
+pub(super) fn meters(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let frames = Part::<{ 16 * STEP }>::load(ram, cpu.r[5])?;
+    let mut most = Part::<12>::load(ram, cpu.r[4].wrapping_add(0x140))?;
+    let mut m: [i32; 3] = std::array::from_fn(|i| most.i(4 * i));
+    for frame in frames.bytes.as_chunks::<16>().0 {
+        let [_, a, b, c] = std::array::from_fn(|i| i32::from_le_bytes(frame.as_chunks::<4>().0[i]).wrapping_abs());
+        m = [m[0].max(b), m[1].max(a).max(c), m[2].max(c)];
+    }
+    for (i, m) in m.into_iter().enumerate() {
+        most.set(4 * i, m);
+    }
+    most.store(ram);
+    Some(Done { pc: cpu.pr, steps: 1060 })
+}
+
+/// Two sounds of two channels in one, each as loud as its level, which goes a part of the way to where it is to be
+/// after that. `r4` the levels, `r5` and `r6` the sounds, `r7` the output.
+pub(super) fn two_in_one(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let mut l = Part::<0x2c>::load(ram, cpu.r[4])?;
+    let a = Part::<{ 8 * STEP }>::load(ram, cpu.r[5])?;
+    let b = Part::<{ 8 * STEP }>::load(ram, cpu.r[6])?;
+    let part = Part::<4>::load(ram, 0x893e_4670)?.f(0);
+    Part::<{ 8 * STEP }>::load(ram, cpu.r[7])?;
+    let now: [f32; 4] = l.floats(0x1c);
+    let mut out = [0f32; 2 * STEP];
+    for (i, out) in out.iter_mut().enumerate() {
+        *out = b.f(4 * i) * now[2 + i % 2] + a.f(4 * i) * now[i % 2];
+    }
+    ram.store_floats(cpu.r[7], &out);
+    for (i, now) in now.into_iter().enumerate() {
+        l.put(0x1c + 4 * i, fma(part, l.f(4 + 4 * i) - now, now));
+    }
+    l.store(ram);
+    Some(Done { pc: cpu.pr, steps: 16 * 15 + 30 })
+}
+
+/// How often the voice goes through zero: looks for the next time. `r14` the voice, `r13` how many frames, `FR14` the
+/// last value. Stops where the OS has something to do about it.
+pub(super) fn through_zero(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let frames = cpu.r[13] as usize;
+    let bank = banks(cpu)[0];
+    if frames == 0 || frames > STEP || cpu.r[12] != 0x19 || cpu.fr[bank][15] != 0 {
+        return None;
+    }
+    let mut state = Part::<0x14c>::load(ram, 0x899d_9bd0)?;
+    const MOST: usize = 0xa8;
+    const COUNTS: [usize; 3] = [0xf0, 0xf8, 0xfc];
+    let mut voice = [0u8; 4 * STEP];
+    ram.load_some(cpu.r[14], &mut voice[..4 * frames])?;
+    let few = state.i(0x144) <= 0x19;
+    let mut last = f32::from_bits(cpu.fr[bank][14]);
+    let mut done = 0;
+    let mut pc = 0x893e_e482;
+    let mut before = last;
+    for x in voice[..4 * frames].as_chunks::<4>().0 {
+        let x = f32::from_le_bytes(*x);
+        before = std::mem::replace(&mut last, x);
+        done += 1;
+        let high = x.abs();
+        if high > state.f(MOST) {
+            state.put(MOST, high);
+            if high > state.f(MOST + 8) {
+                state.put(MOST + 8, high);
+            }
+        }
+        for o in COUNTS {
+            state.set(o, state.i(o).wrapping_add(1));
+        }
+        if !(state.f(0x10c) > state.i(COUNTS[0]) as f32) {
+            state.set(4, state.i(0));
+        }
+        if few && (0.0 > x) != (0.0 > before) {
+            pc = if 0.0 > x { 0x893e_e474 } else { 0x893e_e3ba };
+            break;
+        }
+    }
+    state.store(ram);
+    cpu.fr[bank][4] = before.to_bits();
+    cpu.fr[bank][14] = last.to_bits();
+    cpu.r[14] = cpu.r[14].wrapping_add(4 * done);
+    // The OS counts down after what it does there.
+    cpu.r[13] -= done - u32::from(pc != 0x893e_e482);
+    Some(Done { pc, steps: 33 * u64::from(done) })
+}
+
+/// How many of the voice's ways through zero go further than `FR7`. `r4` the voice, `r5` how many frames, `FR9` the
+/// last value that did, `r2` the count.
+pub(super) fn wide_ways(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let frames = cpu.r[5] as usize;
+    let bank = banks(cpu)[0];
+    let mut f = regs(cpu, bank);
+    if frames == 0 || frames > STEP || f[15] != 0.0 {
+        return None;
+    }
+    let mut voice = [0u8; 4 * STEP];
+    ram.load_some(cpu.r[4], &mut voice[..4 * frames])?;
+    for x in voice[..4 * frames].as_chunks::<4>().0 {
+        f[6] = f32::from_le_bytes(*x);
+        if 0.0 > f[6] * f[9] && f[6].abs() > f[7] {
+            cpu.r[2] += 1;
+        }
+        f[9] = f[6];
+    }
+    put_regs(cpu, bank, &f);
+    cpu.r[4] = cpu.r[4].wrapping_add(4 * frames as u32);
+    cpu.r[5] = 0;
+    Some(Done { pc: 0x893e_e4b4, steps: 10 * frames as u64 })
+}
+
+/// A voice's last filter and, when it is on, its two echoes one behind the other. `r12` the sound, `r14` how many
+/// frames are left, `r7` the output of two channels.
+pub(super) fn with_echoes(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    /// The lines, a place for each frame, which goes down; how far they reach, and what they have a second time.
+    const LINES: [u32; 2] = [0x8a0f_882c, 0x8a15_a2ac];
+    const LENGTHS: [u32; 2] = [0x460, 0x288];
+    const AGAIN: u32 = 0x3_0d40;
+    const PLACES: i32 = 0xc350;
+    let frames = cpu.r[14] as usize;
+    let r = &cpu.r;
+    if frames == 0 || frames > STEP || [r[8], r[9], r[10], r[11]] != [PLACES as u32, LENGTHS[1], LENGTHS[0], AGAIN] {
+        return None;
+    }
+    let bank = banks(cpu)[0];
+    let mut f = regs(cpu, bank);
+    let mut now = Part::<4>::load(ram, 0x899d_99d8)?;
+    let mut kept = Part::<8>::load(ram, 0x899d_9a60)?;
+    let on = Part::<4>::load(ram, 0x899d_997c)?.i(0) != 0;
+    let mut place = Part::<8>::load(ram, 0x8993_fe58)?;
+    let last = place.f(4);
+    let mut sound = [0u8; 4 * STEP];
+    ram.load_some(cpu.r[12], &mut sound[..4 * frames])?;
+    let mut out = [0u8; 8 * STEP];
+    ram.load_some(cpu.r[7], &mut out[..8 * frames])?;
+    // The values in the order of their places, so the last frame has the first.
+    let first = place.i(0) - frames as i32 + 1;
+    let mut past = [[0u8; 4 * STEP]; 2];
+    let at = |line: usize| LINES[line].wrapping_add(4 * first as u32);
+    if on {
+        // Round the end: the OS does it.
+        if first < 1 || place.i(0) >= PLACES {
+            return None;
+        }
+        for (i, past) in past.iter_mut().enumerate() {
+            ram.load_some(at(i).wrapping_add(LENGTHS[i]), &mut past[..4 * frames])?;
+            let mut there = [0u8; 4 * STEP];
+            ram.load_some(at(i), &mut there[..4 * frames])?;
+            ram.load_some(at(i).wrapping_add(AGAIN), &mut there[..4 * frames])?;
+        }
+    }
+    let mut new = [[0f32; STEP]; 2];
+    let mut mixed = [0f32; 2 * STEP];
+    let value = |b: &[u8], i: usize| f32::from_le_bytes(b.as_chunks::<4>().0[i]);
+    let [mut low, mut slow]: [f32; 2] = kept.floats(0);
+    let mut loud = now.f(0);
+    for i in 0..frames {
+        loud = fma(f[11] - loud, f[2], loud);
+        slow = fma(low, f[4], slow);
+        let y = value(&sound, i) * loud - fma(low, f[1], slow);
+        low = fma(y, f[4], low);
+        f[6] = y;
+        if on {
+            let j = frames - 1 - i;
+            let (a, b) = (value(&past[0], j), value(&past[1], j));
+            let x = f[10] - a * f[5] + y;
+            let z = f[10] - b * f[5] + fma(x, f[5], a);
+            (new[0][j], new[1][j]) = (x, z);
+            f[6] = fma(z, f[5], b);
+        }
+        let all = f[3] * f[6];
+        for c in 0..2 {
+            mixed[2 * i + c] = fma(value(&out, 2 * i + c), last, all);
+        }
+    }
+    if on {
+        for (i, new) in new.iter().enumerate() {
+            ram.store_floats(at(i), &new[..frames]);
+            ram.store_floats(at(i).wrapping_add(AGAIN), &new[..frames]);
+        }
+        place.set(0, first - 1);
+        place.store(ram);
+        cpu.r[13] = (first - 1).cast_unsigned();
+    }
+    ram.store_floats(cpu.r[7], &mixed[..2 * frames]);
+    now.put(0, loud);
+    now.store(ram);
+    kept.put_all(0, &[low, slow]);
+    kept.store(ram);
+    put_regs(cpu, bank, &f);
+    cpu.r[7] = cpu.r[7].wrapping_add(8 * frames as u32);
+    cpu.r[12] = cpu.r[12].wrapping_add(4 * frames as u32);
+    cpu.r[14] = 0;
+    Some(Done { pc: 0x893e_d862, steps: frames as u64 * if on { 74 } else { 37 } })
+}
+
+/// A recorded sound of `C` channels at its speed, with a line between two of its values. `r7` the sound, `r8` the
+/// place and `FR8` what is on top of it, `FR9` the speed, `r3` the last place and `r6` how long a round of it is,
+/// `r9` how many frames, `r4` the output; `FR14` the loudness on its way to `FR13`, `FR15` another. Stops where the
+/// sound ends or goes backwards.
+pub(super) fn played<const C: usize>(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let frames = cpu.r[9] as usize;
+    let pairs = cpu.fpscr & 1 << 20 != 0;
+    if frames == 0 || frames > 2 * STEP || pairs != (C == 2) {
+        return None;
+    }
+    let bank = banks(cpu)[0];
+    let mut f = regs(cpu, bank);
+    let [end, last, round] = [cpu.r[1], cpu.r[3], cpu.r[6]].map(u32::cast_signed);
+    // With two channels the round is in values, and a place is one of a frame.
+    let most = if C == 2 { cpu.r[14].cast_signed() } else { last };
+    let mut place = cpu.r[8].cast_signed();
+    Part::<4>::load(ram, cpu.r[4])?;
+    Part::<4>::load(ram, cpu.r[4].wrapping_add(8 * frames as u32 - 4))?;
+    let mut out = [0f32; 4 * STEP];
+    let mut done = 0;
+    while done < frames {
+        if last > end && place >= end || C == 2 && place >= last || place < 0 {
+            break;
+        }
+        let from = cpu.r[7].wrapping_add((2 * C as u32).wrapping_mul(place.cast_unsigned()));
+        let mut next = place + 1;
+        if C == 1 && next > last {
+            next -= round;
+        }
+        let to = cpu.r[7].wrapping_add((2 * C as u32).wrapping_mul(next.cast_unsigned()));
+        let Some((a, b)) = ram.load::<4>(from).zip(ram.load::<4>(to)) else { break };
+        let value = |b: &[u8; 4], c: usize| i32::from(i16::from_le_bytes([b[2 * c], b[2 * c + 1]]));
+        let part = f[8];
+        let y: [f32; C] = std::array::from_fn(|c| {
+            let (a, b) = (value(&a, c), value(&b, c));
+            fma((b - a) as f32, part, a as f32) * f[14] * f[15]
+        });
+        out[2 * done] = y[0];
+        out[2 * done + 1] = y[C - 1];
+        f[8] += f[9];
+        let whole = f[8] as i32;
+        f[8] -= whole as f32;
+        let old = place;
+        place = place.wrapping_add(whole);
+        while place > most {
+            if round <= 0 {
+                return None;
+            }
+            place -= round;
+        }
+        f[14] = fma(f[12], f[13] - f[14], f[14]);
+        if C == 1 {
+            cpu.r[11] = 2 * old.cast_unsigned();
+            cpu.r[12] = 2 * next.cast_unsigned();
+            cpu.r[13] = (value(&b, 0) - value(&a, 0)).cast_unsigned();
+            cpu.r[14] = value(&a, 0).cast_unsigned();
+        } else {
+            cpu.r_bank[0] = old.cast_unsigned();
+            cpu.r[11] = 4 * old.cast_unsigned() + 6;
+            cpu.r[12] = value(&a, 1).cast_unsigned();
+            cpu.r[13] = (value(&b, 1) - value(&a, 1)).cast_unsigned();
+        }
+        done += 1;
+    }
+    if done == 0 {
+        return None;
+    }
+    ram.store_floats(cpu.r[4], &out[..2 * done.min(STEP)]);
+    if done > STEP {
+        ram.store_floats(cpu.r[4].wrapping_add(8 * STEP as u32), &out[2 * STEP..2 * done]);
+    }
+    put_regs(cpu, bank, &f);
+    cpu.r[4] = cpu.r[4].wrapping_add(8 * done as u32);
+    cpu.r[8] = place.cast_unsigned();
+    cpu.r[9] -= done as u32;
+    let pc = match (done == frames, C) {
+        (true, 2) => 0x893c_6a5c,
+        (true, _) => 0x893c_64e4,
+        (false, 2) => 0x893c_6894,
+        (false, _) => 0x893c_644c,
+    };
+    Some(Done { pc, steps: done as u64 * if C == 2 { 46 } else { 40 } })
 }
