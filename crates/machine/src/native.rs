@@ -127,7 +127,7 @@ const BANDS: [(u32, u32, u64); 3] = [
     (TAPS, 0x600, 0x59bb_9c54_9be5_6711),
 ];
 
-const ROUTINES: [Entry; 44] = [
+const ROUTINES: [Entry; 61] = [
     Entry { pc: 0x894f_5720, code: &[(0x894f_5720, 0x138, 0x3190_6dcb_1686_f5aa)] },
     Entry {
         pc: 0x8950_7520,
@@ -300,6 +300,74 @@ const ROUTINES: [Entry; 44] = [
         pc: 0x8931_5cb0,
         code: &[(0x8931_5cb0, 0x8c, 0x5ead_4ca6_f0a4_fafe), (0x8931_5e10, 0x4, 0x2b40_267e_688d_316d), (0x8932_7f00, 0x42, 0x1859_03d4_259c_7b51)],
     },
+    Entry {
+        pc: 0x8947_d310,
+        code: &[(0x8947_d310, 0x8, 0x78d5_62a3_e5da_70e6), (0x8947_d3d0, 0x4, 0x5e26_bf06_2d40_a517), (0x8948_17b0, 0x40, 0x01fc_489e_c872_b206), (0x8948_1860, 0x48, 0x8288_f1b6_a043_28e4), (0x8948_1a20, 0x4, 0x3b32_acb6_c2e4_b22d), (0x8948_4310, 0x12, 0x3808_5a8b_4100_b7c7), (0x8948_4540, 0x8, 0xc9b7_70a9_485d_22b5)],
+    },
+    Entry {
+        pc: 0x894e_0750,
+        code: &[(0x8947_d310, 0x8, 0x78d5_62a3_e5da_70e6), (0x8947_d3d0, 0x4, 0x5e26_bf06_2d40_a517), (0x8948_17b0, 0x40, 0x01fc_489e_c872_b206), (0x8948_1860, 0x48, 0x8288_f1b6_a043_28e4), (0x8948_1a20, 0x4, 0x3b32_acb6_c2e4_b22d), (0x8948_4310, 0x12, 0x3808_5a8b_4100_b7c7), (0x8948_4540, 0x8, 0xc9b7_70a9_485d_22b5), (0x894e_0750, 0x98, 0x6268_0202_5996_5505), (0x894e_0840, 0xc, 0xbd4d_2626_d8c2_8085), (0x8947_9810, 0x4a, 0xabbb_aece_105d_1edd), (0x8947_9a00, 0x4, 0x5233_9d02_fd29_de6d)],
+    },
+    Entry {
+        pc: 0x894e_6ea0,
+        code: &[(0x894e_6a90, 0x618, 0xb805_62c5_ba7c_ad8e)],
+    },
+    Entry {
+        pc: 0x894e_6fc0,
+        code: &[(0x894e_6a90, 0x618, 0xb805_62c5_ba7c_ad8e)],
+    },
+    Entry {
+        pc: 0x894d_96d0,
+        code: &[(0x894d_96d0, 0x7a, 0x310a_7ca6_d013_e1ed)],
+    },
+    Entry {
+        pc: 0x8952_f3fc,
+        code: &[(0x8952_f3fc, 0x38, 0xba86_c0bc_4abd_6ab2)],
+    },
+    Entry {
+        pc: 0x8936_e360,
+        code: &[(0x8936_e360, 0x72, 0x5316_c064_59c3_15af)],
+    },
+    Entry {
+        pc: 0x8932_20c0,
+        code: &[(0x8932_20c0, 0x40, 0x001e_f367_a49e_ad84), (0x8932_2154, 0x4, 0xa2d7_afad_bfa6_a852), (0x8932_2174, 0x10, 0x759d_1453_4896_2715), (0x8932_a280, 0x64, 0xfcd8_d550_e4d3_eabc), (0x8931_d310, 0x3c, 0x017b_e90e_e876_cc4c), (0x8931_d67e, 0x16, 0xfd1a_7860_64bb_4faf), (0x8931_dc60, 0x812, 0xe031_95fe_02cc_ef2c), (0x8931_5cb0, 0x8c, 0x5ead_4ca6_f0a4_fafe), (0x8931_5e10, 0x4, 0x2b40_267e_688d_316d), (0x8932_7f00, 0x42, 0x1859_03d4_259c_7b51)],
+    },
+    Entry {
+        pc: 0x8931_f4f0,
+        code: &[(0x8931_f4f0, 0x84, 0x38a4_5960_de1b_b86b), (0x8931_f610, 0x4, 0x979b_1926_a2be_3db3), (0x8931_d800, 0x3c, 0xd0a6_c757_e4d8_303d), (0x8931_d944, 0x4, 0x1ce1_9345_9066_b31c), (0x8931_05d0, 0x6, 0x4c93_e3cb_feff_3d51), (0x8931_07c4, 0x4, 0x9f12_d66a_e1e1_32ba), (0x8952_fedc, 0x5e, 0x96f1_a75d_8162_add1), (0x8931_5cb0, 0x8c, 0x5ead_4ca6_f0a4_fafe), (0x8931_5e10, 0x4, 0x2b40_267e_688d_316d), (0x8932_7f00, 0x42, 0x1859_03d4_259c_7b51)],
+    },
+    Entry {
+        pc: 0x8931_f580,
+        code: &[(0x8931_f580, 0x84, 0x933b_c502_c0a6_896e), (0x8931_f610, 0x4, 0x979b_1926_a2be_3db3), (0x8931_d840, 0x86, 0x1424_a286_9cd5_b7d7), (0x8931_5cb0, 0x8c, 0x5ead_4ca6_f0a4_fafe), (0x8931_5e10, 0x4, 0x2b40_267e_688d_316d), (0x8932_7f00, 0x42, 0x1859_03d4_259c_7b51)],
+    },
+    Entry {
+        pc: 0x8931_d170,
+        code: &[(0x8931_d170, 0xbe, 0x8f34_30cf_31f3_b668), (0x8931_d274, 0x4, 0xc5bf_bb7f_e1ec_ba82), (0x8932_3200, 0x3c, 0x4b3e_a295_dcc9_6f5b)],
+    },
+    Entry {
+        pc: 0x8931_d230,
+        code: &[(0x8931_d230, 0xbe, 0x08aa_ba6b_3904_6463), (0x8931_d458, 0x4, 0xc5bf_bb7f_e1ec_ba82), (0x8932_3200, 0x3c, 0x4b3e_a295_dcc9_6f5b)],
+    },
+    Entry {
+        pc: 0x8952_fedc,
+        code: &[(0x8952_fedc, 0x5e, 0x96f1_a75d_8162_add1)],
+    },
+    Entry {
+        pc: 0x8931_ef70,
+        code: &[(0x8931_ef70, 0x30, 0x2271_a9f7_7539_b09d), (0x8931_d170, 0xbe, 0x8f34_30cf_31f3_b668), (0x8931_d274, 0x4, 0xc5bf_bb7f_e1ec_ba82), (0x8931_d230, 0xbe, 0x08aa_ba6b_3904_6463), (0x8931_d458, 0x4, 0xc5bf_bb7f_e1ec_ba82), (0x8932_3200, 0x3c, 0x4b3e_a295_dcc9_6f5b)],
+    },
+    Entry {
+        pc: 0x8952_fd8e,
+        code: &[(0x8952_fd8e, 0x28, 0xefc3_ceae_122b_6f64)],
+    },
+    Entry {
+        pc: 0x8805_d67a,
+        code: &[(0x8805_d67a, 0x28, 0xefc3_ceae_122b_6f64)],
+    },
+    Entry {
+        pc: 0x894a_f3a0,
+        code: &[(0x894a_f3a0, 0x20, 0x77f5_5b15_2fd1_2326), (0x894a_f5d8, 0x4, 0x5746_b874_88b9_246f)],
+    },
 ];
 
 /// The clock moves on by this share of the steps.
@@ -321,7 +389,7 @@ pub(crate) const PCS: [u32; ROUTINES.len()] = {
 
 /// Which of [`SLOTS`] is for `pc`. The factor is one that gives each of [`PCS`] its own.
 const fn slot(pc: u32) -> usize {
-    (pc.wrapping_mul(0x9be3_cecb) >> 24) as usize
+    (pc.wrapping_mul(0x8530_34d9) >> 24) as usize
 }
 
 /// The numbers of the routines by [`slot`]; 255 for none.
@@ -417,6 +485,23 @@ fn work(i: usize, cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
         41 => rectangle(cpu, ram),
         42 => read_on(cpu, ram),
         43 => to_draw_again(cpu, ram),
+        44 => one_setting(cpu, ram),
+        45 => control_row(cpu, ram),
+        46 => sources(cpu, ram),
+        47 => destination(cpu, ram),
+        48 => control_sum(cpu, ram),
+        49 => copy(cpu, ram),
+        50 => in_list(cpu, ram),
+        51 => character(cpu, ram),
+        52 => level_line(cpu, ram),
+        53 => upright_line(cpu, ram),
+        54 => color::<0>(cpu, ram),
+        55 => color::<1>(cpu, ram),
+        56 => fill(cpu, ram),
+        57 => both_colors(cpu, ram),
+        58 => blocks(cpu, ram, 0x8952_fdb6),
+        59 => blocks(cpu, ram, 0x8805_d6a2),
+        60 => pause(cpu, ram),
         _ => None,
     }
 }
@@ -2820,6 +2905,224 @@ fn matrix_row(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
     Some(Done { pc: 0x894d_fa5c, steps: 700 })
 }
 
+/// One setting of a patch: `r4` the patch, `r5` which.
+fn one_setting(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    if cpu.r[4] == 0 {
+        return None;
+    }
+    cpu.r[0] = setting(ram, cpu.r[4], cpu.r[5])?.cast_unsigned();
+    Some(Done { pc: cpu.pr, steps: 80 })
+}
+
+/// Seven settings of one of the five rows of a tone, out of the patch. `r8` the row.
+fn control_row(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let own = Part::<0x1c>::load(ram, cpu.r[15])?;
+    let zone = Part::<4>::load(ram, 0x897a_0fc8_u32.wrapping_add(own.i(8).cast_unsigned() << 2))?.i(0).cast_unsigned();
+    let zone = Part::<0xc>::load(ram, zone)?;
+    if zone.bytes[0] != 1 || zone.i(8) == 0 {
+        return None;
+    }
+    let patch = zone.i(8).wrapping_add(0xd06).wrapping_add(own.i(0xc).wrapping_mul(20)).cast_unsigned();
+    let row = cpu.r[8];
+    let first = cpu.r[11].wrapping_add(row.wrapping_mul(8));
+    let to = own.i(0x18).cast_unsigned().wrapping_add(row.wrapping_mul(10));
+    let mut v = [0; 7];
+    for (v, at) in v.iter_mut().zip([0, 2, 3, 4, 5, 6, 7]) {
+        *v = setting(ram, patch, first.wrapping_add(at))?;
+    }
+    // The byte at 1 is not one of them.
+    ram.load::<9>(to)?;
+    ram.store(to, &[v[0] as u8]);
+    let wide = (v[1] as i16).to_le_bytes();
+    ram.store(to.wrapping_add(2), &[wide[0], wide[1], v[2] as u8, v[3] as u8, v[4] as u8, v[5] as u8, v[6] as u8]);
+    ram.store(cpu.r[15].wrapping_add(4), &patch.to_le_bytes());
+    cpu.r[9] = first.wrapping_add(7);
+    cpu.r[10] = to;
+    cpu.r[12] = first.wrapping_add(6);
+    cpu.r[13] = cpu.r[11].wrapping_add(7);
+    cpu.r[14] = 0x8987_aefb;
+    Some(Done { pc: 0x894e_07e8, steps: 660 })
+}
+
+/// The most that comes to a destination of the matrix, and with a minus the least.
+fn most(ram: &mut impl Ram, destination: u32) -> Option<i32> {
+    Some(i32::from(u16::from_le_bytes(ram.load(0x897c_f080_u32.wrapping_add(destination << 1))?)))
+}
+
+/// A MIDI value as the matrix has it, 0 to 127.
+fn seven_bits(ram: &mut impl Ram, value: u32) -> Option<i32> {
+    Some(i32::from(i16::from_le_bytes(ram.load(0x897c_f11e_u32.wrapping_add(value << 1))?)))
+}
+
+/// What a source of the matrix has now, for the voice at `voice`: `how` is the OS's function for its kind.
+fn source(ram: &mut impl Ram, voice: u32, how: u32, id: u32) -> Option<i32> {
+    /// The controllers that are chosen for the whole synth.
+    const CHOSEN: u32 = 0x89d2_7efc;
+    /// Controllers of a part.
+    const OWN: u32 = 0x84;
+    let part = |ram: &mut _| Some(u32::from_le_bytes(Ram::load(ram, voice.wrapping_add(0x168))?));
+    let chosen = |ram: &mut _, n: u32| {
+        let k = i8::from_le_bytes(Ram::load(ram, CHOSEN + n)?);
+        if k == 0 || k == 0x20 {
+            return Some(None);
+        }
+        let at = part(ram)?.wrapping_add(OWN).wrapping_add_signed(i32::from(k));
+        let [v] = Ram::load(ram, at)?;
+        Some(Some(u32::from(v)))
+    };
+    // From the middle to both sides.
+    let both = |ram: &mut _, n: u32| {
+        Some(match chosen(ram, n)? {
+            None | Some(0) => 0,
+            Some(v @ 0x40..) => seven_bits(ram, (v - 0x40) * 127 / 63)?,
+            Some(v) => -(seven_bits(ram, (0x40 - v) * 127 / 63)? & 0xffff),
+        })
+    };
+    let one = |ram: &mut _, n: u32| {
+        Some(match chosen(ram, n)? {
+            None => 0,
+            Some(v) => seven_bits(ram, v)?,
+        })
+    };
+    Some(match how {
+        0x894e_6a90 => 0,
+        0x894e_6aa0 => {
+            let at = part(ram)?.wrapping_add(OWN).wrapping_add(id);
+            let [v] = ram.load(at)?;
+            seven_bits(ram, u32::from(v))?
+        }
+        0x894e_6ac0 => {
+            let at = part(ram)?;
+            i32::from(u16::from_le_bytes(ram.load(at)?)) - 0x2000
+        }
+        0x894e_6ae0 => {
+            let at = part(ram)?;
+            let [all] = ram.load(at.wrapping_add(2))?;
+            let [key] = ram.load(voice.wrapping_add(2))?;
+            let [own] = ram.load(at.wrapping_add(4 + u32::from(key)))?;
+            seven_bits(ram, u32::from(all.max(own)))?
+        }
+        0x894e_6b10 => one(ram, 0)?,
+        0x894e_6b50 => one(ram, 1)?,
+        0x894e_6be0 => one(ram, 2)?,
+        0x894e_6c20 => one(ram, 3)?,
+        0x894e_6cb0 => one(ram, 4)?,
+        0x894e_6cf0 => one(ram, 5)?,
+        0x894e_6d30 => both(ram, 2)?,
+        0x894e_6de0 => both(ram, 3)?,
+        0x894e_6c60 => {
+            let n = i16::from_le_bytes(ram.load(voice.wrapping_add(0x16c))?);
+            let at = u32::from_le_bytes(ram.load(0x8987_ae78_u32.wrapping_add_signed(4 * i32::from(n)))?);
+            let [v] = ram.load(at.wrapping_add(0x24))?;
+            seven_bits(ram, u32::from(0x7f_u8.wrapping_sub(v)))?
+        }
+        0x894e_6c80 => {
+            let [key] = ram.load(voice.wrapping_add(1))?;
+            i32::from(key) * 122 - 7320
+        }
+        0x894e_6ca0 => {
+            let [v] = ram.load(voice)?;
+            seven_bits(ram, u32::from(v))?
+        }
+        _ => return None,
+    })
+}
+
+/// The matrix of a voice: eight sources, and where one has moved, its two amounts anew. `r4` the voice.
+fn sources(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    const VALUES: usize = 0x9a;
+    const AMOUNTS: usize = 0xaa;
+    let voice = cpu.r[4];
+    let mut own = Part::<0xca>::load(ram, voice)?;
+    let mut now = [0; 8];
+    for (i, now) in now.iter_mut().enumerate() {
+        *now = i32::from(source(ram, voice, own.i(0x64 + 4 * i).cast_unsigned(), u32::from(own.bytes[4 + i]))? as i16);
+    }
+    let mut steps = 60 + 8 * 45;
+    let mut moved = false;
+    for (i, &now) in now.iter().enumerate() {
+        if now == own.h(VALUES + 2 * i) {
+            continue;
+        }
+        moved = true;
+        steps += 50;
+        own.set_h(VALUES + 2 * i, now);
+        for k in 2 * i..2 * i + 2 {
+            let way = 0x22 + 4 * k;
+            let v = if now == 0 {
+                0
+            } else {
+                let most = most(ram, u32::from(own.bytes[way]))?;
+                ((now * own.h(way + 2)) >> 13).clamp(-most, most)
+            };
+            own.set_h(AMOUNTS + 2 * k, v);
+        }
+    }
+    if moved {
+        own.bytes.copy_within(0xc..0x22, 0x84);
+        let from = Part { at: voice.wrapping_add(0x84), bytes: *own.bytes[0x84..].first_chunk::<0x46>()? };
+        from.store(ram);
+    }
+    Some(Done { pc: cpu.pr, steps })
+}
+
+/// What all sources give to one destination: `r4` the voice, `r5` which.
+fn destination(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let own = Part::<0xa8>::load(ram, cpu.r[4].wrapping_add(0x22))?;
+    let sum = (0..16).filter(|i| u32::from(own.bytes[4 * i]) == cpu.r[5]).map(|i| own.h(0x88 + 2 * i)).sum::<i32>();
+    let most = most(ram, cpu.r[5])?;
+    cpu.r[0] = sum.clamp(-most, most).cast_unsigned();
+    Some(Done { pc: cpu.pr, steps: 180 })
+}
+
+/// What the four rows of a tone's control give to destination `r5` for `r7`: `r4` the tone.
+fn control_sum(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let own = Part::<{ 0x2c + 4 * 0x1e }>::load(ram, cpu.r[4])?;
+    let on = own.bytes[0x24] != 0 && cpu.r[6] == 0;
+    let rows = own.bytes[0x2c..].as_chunks::<0x1e>().0;
+    let of = |r: &&[u8; 0x1e]| on && u32::from(r[0xb]) == cpu.r[5] && u32::from(r[0xa]) == cpu.r[7] && r[5] != 0;
+    let sum = rows.iter().filter(of).map(|r| i32::from(r[0x1c].cast_signed())).sum::<i32>();
+    cpu.r[0] = sum.cast_unsigned();
+    Some(Done { pc: cpu.pr, steps: if on { 85 } else { 16 } })
+}
+
+/// What is at place `r5` of a list whose head is at `r4`, or 0: the OS counts along from the first one for each.
+fn in_list(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let n = i32::from(cpu.r[5] as i16).max(0);
+    // In case it goes round.
+    if n > 256 {
+        return None;
+    }
+    let mut node = u32::from_le_bytes(ram.load(cpu.r[4].wrapping_add(4))?);
+    let mut steps = 18;
+    for _ in 0..n {
+        if node == 0 {
+            break;
+        }
+        node = u32::from_le_bytes(ram.load(node.wrapping_add(4))?);
+        steps += 5;
+    }
+    cpu.r[0] = if node == 0 { 0 } else { u32::from_le_bytes(ram.load(node)?) };
+    Some(Done { pc: cpu.pr, steps })
+}
+
+/// Copy `r0` bytes from `r2` to `r1`.
+fn copy(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    const MOST: usize = 512;
+    let (n, from, to) = (cpu.r[0] as usize, cpu.r[2], cpu.r[1]);
+    // What overlaps is not for one go.
+    if !(1..=MOST).contains(&n) || from.wrapping_sub(to).cast_signed().unsigned_abs() < n as u32 {
+        return None;
+    }
+    let (mut bytes, mut there) = ([0; MOST], [0; MOST]);
+    ram.load_some(from, &mut bytes[..n])?;
+    ram.load_some(to, &mut there[..n])?;
+    ram.store_some(to, &bytes[..n]);
+    cpu.r[0] = i32::from(bytes[n - 1].cast_signed()).cast_unsigned();
+    cpu.r[1] = to.wrapping_add(n as u32 & !3);
+    Some(Done { pc: cpu.pr, steps: 12 + 4 * n as u64 })
+}
+
 /// The screen: a rectangle of one color. `r9` its width, `r10` from one row to the next, `r12` the color, `r13` where
 /// to, `r14` the rows that are left.
 fn rectangle(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
@@ -2873,10 +3176,16 @@ fn read_on(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
 /// `r5` the rectangle: left, top, right and bottom.
 fn to_draw_again(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
     let new = Part::<8>::load(ram, cpu.r[5])?;
-    let mut own = Part::<0x14>::load(ram, cpu.r[4].wrapping_add(0x10))?;
+    let own = Part::<0x14>::load(ram, cpu.r[4].wrapping_add(0x10))?;
+    grown(own, std::array::from_fn(|i| new.h(2 * i))).store(ram);
+    Some(Done { pc: cpu.pr, steps: 85 })
+}
+
+/// The part of a picture that says what is to be shown again, with a rectangle added.
+fn grown(mut own: Part<0x14>, new: [i32; 4]) -> Part<0x14> {
     let any = own.i(0x10) != 0;
-    for i in 0..4 {
-        let (new, bound, old) = (new.h(2 * i), own.h(8 + 2 * i), own.h(2 * i));
+    for (i, &new) in new.iter().enumerate() {
+        let (bound, old) = (own.h(8 + 2 * i), own.h(2 * i));
         let v = if i < 2 {
             let v = new.max(0).max(bound);
             if any { v.min(old) } else { v }
@@ -2887,8 +3196,279 @@ fn to_draw_again(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
         own.set_h(2 * i, v);
     }
     own.set(0x10, if any { own.i(0x10) } else { 1 });
-    own.store(ram);
-    Some(Done { pc: cpu.pr, steps: 85 })
+    own
+}
+
+/// What the screen's drawing starts from: the picture, its bounds and the two colors.
+struct Canvas {
+    picture: u32,
+    base: u32,
+    next: i32,
+    /// Left, top, right and bottom.
+    bounds: [i32; 4],
+    /// Ink and paper, if they have a color.
+    colors: [Option<u8>; 2],
+    again: Part<0x14>,
+}
+
+impl Canvas {
+    fn load(ram: &mut impl Ram, at: u32) -> Option<Self> {
+        let own = Part::<0x28>::load(ram, at)?;
+        let picture = own.i(0).cast_unsigned();
+        let p = Part::<0xc>::load(ram, picture)?;
+        Some(Self {
+            picture,
+            base: p.i(0).cast_unsigned(),
+            next: p.h(8),
+            bounds: std::array::from_fn(|i| own.h(4 + 2 * i)),
+            colors: std::array::from_fn(|i| (own.i(0x1c + 4 * i) >= 0).then_some(own.bytes[0x24 + i])),
+            again: Part::load(ram, picture.wrapping_add(0x10))?,
+        })
+    }
+    fn place(&self, x: i32, y: i32) -> u32 {
+        self.base.wrapping_add(self.next.wrapping_mul(y).wrapping_add(x).cast_unsigned())
+    }
+    /// Whether what is drawn from `at` on is clear of the picture's own description.
+    fn clear_of(&self, at: u32, len: usize) -> bool {
+        !overlap(self.picture, 0x24, at, len)
+    }
+    fn show_again(self, ram: &mut impl Ram, rectangle: [i32; 4]) {
+        grown(self.again, rectangle.map(|v| i32::from(v as i16))).store(ram);
+    }
+}
+
+/// The method at `place` of the object at `at`: the object it is for and its code.
+fn method(ram: &mut impl Ram, at: u32, place: u32) -> Option<(u32, u32)> {
+    let table = Part::<4>::load(ram, at.wrapping_add(0x18))?.i(0).cast_unsigned();
+    let entry = Part::<12>::load(ram, table.wrapping_add(place))?;
+    Some((at.wrapping_add(entry.i(0).cast_unsigned()), entry.i(8).cast_unsigned()))
+}
+
+/// The screen: a character of a text, from finding it in its font to what is to be shown again. `r4` where to draw,
+/// `r5` and `r6` the place, `r7` the character, and on the stack the font. Gives its width.
+fn character(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let font = Part::<4>::load(ram, cpu.r[15])?.i(0).cast_unsigned();
+    let font = Part::<0x14>::load(ram, font)?;
+    let (first, last) = (font.h(6), font.h(8));
+    let within = |c: &i32| (first..=last).contains(c);
+    let c = i32::from(cpu.r[7] as i16);
+    // A small letter that the font does not have is a capital.
+    let capital = Some(c - 0x20).filter(|_| (0x61..=0x7a).contains(&c));
+    let c = Some(c).filter(within).or(capital.filter(within)).unwrap_or(font.h(10));
+    if font.i(0x10) == 0 {
+        return None;
+    }
+    let at = font.i(0x10).wrapping_add(i32::from((c - first) as i16) * 12).cast_unsigned();
+    let glyph = Part::<12>::load(ram, at)?;
+    let (on, how) = method(ram, cpu.r[4], 0x12c)?;
+    if how != 0x8931_d310 || glyph.bytes[10] != 1 || glyph.i(0) == 0 {
+        return None;
+    }
+    let width = glyph.h(4);
+    let steps = 300 + draw_bits(ram, on, [cpu.r[5], cpu.r[6]].map(u32::cast_signed), &glyph)?;
+    cpu.r[0] = width.cast_unsigned();
+    Some(Done { pc: cpu.pr, steps })
+}
+
+/// A picture of one bit for each pixel, as far as it is within the bounds. Returns the steps.
+fn draw_bits(ram: &mut impl Ram, on: u32, [x, y]: [i32; 2], bits: &Part<12>) -> Option<u64> {
+    let canvas = Canvas::load(ram, on)?;
+    let [left, top, right, bottom] = canvas.bounds;
+    if x > right || y > bottom {
+        return Some(0);
+    }
+    let (mut from, from_next) = (bits.i(0).cast_unsigned(), bits.h(8).cast_unsigned());
+    let skip = (left - x).max(0);
+    if skip > 0 && skip >= bits.h(4) {
+        return Some(0);
+    }
+    let x = x + skip;
+    let wide = (bits.h(4) - skip).min(right - x + 1);
+    let rows = bits.h(6).min(bottom - y + 1);
+    let again = [x, y, x + wide - 1, y + rows - 1];
+    let above = (top - y).max(0);
+    let rows = rows - above;
+    if above > 0 && rows < 0 {
+        return Some(0);
+    }
+    from = from.wrapping_add(from_next.wrapping_mul(above.cast_unsigned()));
+    let rows = rows.max(0);
+    let wide = usize::try_from(wide).ok().filter(|w| (1..=256).contains(w) && *w as i32 * rows <= 4096)?;
+    let (from, skip) = (from.wrapping_add(skip.cast_unsigned() / 8), skip as usize % 8);
+    let bytes = (skip + wide).div_ceil(8);
+    let (mut a, mut b) = ([0u8; 33], [0u8; 256]);
+    let places = |i: i32| (from.wrapping_add(from_next.wrapping_mul(i.cast_unsigned())), canvas.place(x, y + above + i));
+    for i in 0..rows {
+        let (s, d) = places(i);
+        ram.load_some(s, &mut a[..bytes])?;
+        ram.load_some(d, &mut b[..wide])?;
+        if overlap(s, bytes, d, wide) || !canvas.clear_of(d, wide) {
+            return None;
+        }
+    }
+    let [ink, paper] = canvas.colors;
+    if ink.is_some() || paper.is_some() {
+        for i in 0..rows {
+            let (s, d) = places(i);
+            ram.load_some(s, &mut a[..bytes])?;
+            ram.load_some(d, &mut b[..wide])?;
+            for (x, b) in (skip..).zip(&mut b[..wide]) {
+                let color = if a[x / 8] >> (7 - x % 8) & 1 == 1 { ink } else { paper };
+                *b = color.unwrap_or(*b);
+            }
+            ram.store_some(d, &b[..wide]);
+        }
+    }
+    canvas.show_again(ram, again);
+    Some(u64::from(rows.cast_unsigned()) * (18 * wide as u64 + 28))
+}
+
+/// The screen: a line from left to right. `r4` where to draw, `r5` and `r7` the ends, `r6` the height.
+fn level_line(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    line(cpu, ram, 0)
+}
+
+/// The screen: a line from top to bottom. `r4` where to draw, `r5` the place, `r6` and `r7` the ends.
+fn upright_line(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    line(cpu, ram, 1)
+}
+
+/// A line along `way`: 0 to the right, 1 down.
+fn line(cpu: &mut Cpu, ram: &mut impl Ram, way: usize) -> Option<Done> {
+    const LONG: usize = 1024;
+    let [a, b, c] = [cpu.r[5], cpu.r[6], cpu.r[7]].map(u32::cast_signed);
+    let (across, ends) = if way == 0 { (b, [a, c]) } else { (a, [b, c]) };
+    let own = Part::<0xc>::load(ram, cpu.r[4])?;
+    let bound = |i: usize| own.h(4 + 2 * i);
+    let (start, end) = (ends[0].min(ends[1]), ends[0].max(ends[1]));
+    if end < bound(way) || start > bound(way + 2) || across < bound(1 - way) || across > bound(3 - way) {
+        return Some(Done { pc: cpu.pr, steps: 30 });
+    }
+    let (start, end) = (start.max(bound(way)), end.min(bound(way + 2)));
+    let (on, how) = method(ram, cpu.r[4], [0x3cc, 0x3d8][way])?;
+    if how != [0x8931_d800, 0x8931_d840][way] || on != cpu.r[4] {
+        return None;
+    }
+    let canvas = Canvas::load(ram, on)?;
+    let len = usize::try_from(end - start + 1).ok().filter(|n| (1..=LONG).contains(n))?;
+    let from = if way == 0 { canvas.place(start, across) } else { canvas.place(across, start) };
+    let steps = if let Some(color) = canvas.colors[0] {
+        let next = if way == 0 { 1 } else { canvas.next };
+        let span = usize::try_from(next).ok().filter(|n| (1..=LONG).contains(n))? * (len - 1) + 1;
+        ram.load_some(from, &mut [0])?;
+        ram.load_some(from.wrapping_add(span as u32 - 1), &mut [0])?;
+        if !canvas.clear_of(from, span) {
+            return None;
+        }
+        if way == 0 {
+            ram.store_some(from, &[color; LONG][..len]);
+        } else {
+            for i in 0..len as u32 {
+                ram.store(from.wrapping_add(i * next.cast_unsigned()), &[color]);
+            }
+        }
+        [60 + len as u64 / 2, 50 + 2 * len as u64][way]
+    } else {
+        15
+    };
+    canvas.show_again(ram, if way == 0 { [start, across, end, across] } else { [across, start, across, end] });
+    Some(Done { pc: cpu.pr, steps: 130 + steps })
+}
+
+/// The screen: the color that is drawn with from now on, `which` 0 for ink and 1 for paper: red, green and blue, or
+/// negative for none. Returns the steps.
+fn set_color(ram: &mut impl Ram, on: u32, which: u32, given: u32) -> Option<u64> {
+    let value = on.wrapping_add(0x1c + 4 * which);
+    let old = Part::<4>::load(ram, value)?.i(0).cast_unsigned();
+    if old == given {
+        return Some(15);
+    }
+    if given.cast_signed() >= 0 {
+        if is_named(given) {
+            return None;
+        }
+        let at = on.wrapping_add(0x24 + which);
+        ram.load_some(at, &mut [0])?;
+        ram.store(at, &[(given >> 16 & 0xe0 | given >> 11 & 0x1c | given >> 6 & 3) as u8]);
+    }
+    ram.store(value, &given.to_le_bytes());
+    Some(75)
+}
+
+/// Whether a color is the number of one of a list.
+fn is_named(color: u32) -> bool {
+    color.cast_signed() >= 0x100_0000
+}
+
+/// One of the colors. `r4` where to draw, `r5` the color.
+fn color<const WHICH: u32>(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let steps = set_color(ram, cpu.r[4], WHICH, cpu.r[5])?;
+    Some(Done { pc: cpu.pr, steps })
+}
+
+/// Both colors. `r4` where to draw, `r5` ink, `r6` paper.
+fn both_colors(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let (ink, paper) = (method(ram, cpu.r[4], 0x24)?, method(ram, cpu.r[4], 0x54)?);
+    if (ink.1, paper.1) != (0x8931_d170, 0x8931_d230) || is_named(cpu.r[5]) || is_named(cpu.r[6]) {
+        return None;
+    }
+    Part::<0x28>::load(ram, ink.0)?;
+    Part::<0x28>::load(ram, paper.0)?;
+    let steps = 25 + set_color(ram, ink.0, 0, cpu.r[5])? + set_color(ram, paper.0, 1, cpu.r[6])?;
+    Some(Done { pc: cpu.pr, steps })
+}
+
+/// Copies 32 bytes at a time. `r1` 32 before where to, `r5` from where, `r10` how many bytes are left.
+fn blocks(cpu: &mut Cpu, ram: &mut impl Ram, end: u32) -> Option<Done> {
+    const MOST: u32 = 4096;
+    let (to, from) = (cpu.r[1].wrapping_add(32), cpu.r[5]);
+    if cpu.r[10] < 32 || cpu.r[9] != 32 {
+        return None;
+    }
+    let len = (cpu.r[10] & !31).min(MOST);
+    let mut bytes = [0u8; MOST as usize];
+    let bytes = &mut bytes[..len as usize];
+    if overlap(to, bytes.len(), from, bytes.len()) {
+        return None;
+    }
+    ram.load_some(to, bytes)?;
+    ram.load_some(from, bytes)?;
+    for (at, bytes) in (to..).step_by(1024).zip(bytes.chunks(1024)) {
+        ram.store_some(at, bytes);
+    }
+    // The registers it went through.
+    for (r, word) in [11, 12, 13, 14, 7, 4, 6, 2].into_iter().zip(bytes[len as usize - 32..].as_chunks::<4>().0) {
+        cpu.r[r] = u32::from_le_bytes(*word);
+    }
+    cpu.r[1] = cpu.r[1].wrapping_add(len);
+    cpu.r[5] = from.wrapping_add(len);
+    cpu.r[10] -= len;
+    Some(Done { pc: if cpu.r[10] < 32 { end } else { cpu.pc }, steps: u64::from(len / 32) * 20 })
+}
+
+/// Counts up to a number, to give a device its time.
+fn pause(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let count = Part::<4>::load(ram, 0x8987_a698)?.i(0).max(0);
+    Some(Done { pc: cpu.pr, steps: 10 + 6 * count.unsigned_abs() as u64 })
+}
+
+/// Sets `r6` bytes from `r4` on to `r5`; gives `r4` back.
+fn fill(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    const MOST: usize = 4096;
+    let len = cpu.r[6] as usize;
+    if len > MOST {
+        return None;
+    }
+    if len > 0 {
+        ram.load_some(cpu.r[4], &mut [0])?;
+        ram.load_some(cpu.r[4].wrapping_add(len as u32 - 1), &mut [0])?;
+        let bytes = [cpu.r[5] as u8; 1024];
+        for at in (0..len).step_by(1024) {
+            ram.store_some(cpu.r[4].wrapping_add(at as u32), &bytes[..(len - at).min(1024)]);
+        }
+    }
+    cpu.r[0] = cpu.r[4];
+    Some(Done { pc: cpu.pr, steps: 35 + len as u64 / 2 })
 }
 
 /// What [`check`] found.
@@ -3026,7 +3606,13 @@ pub(crate) fn check(cpu: &mut Cpu, board: &mut Board) -> Option<Checked> {
             wrong.push((at, real, old));
         }
     }
-    let arrived = there(cpu) && (pc != 0x8950_7520 || cpu.r[0] == end.r[0]);
+    // Those that give a value back, or two.
+    let given: &[usize] = match pc {
+        0x8950_7520 | 0x8947_d310 | 0x894e_6fc0 | 0x894d_96d0 | 0x8936_e360 | 0x8932_20c0 | 0x8952_fedc => &[0],
+        0x8952_f3fc => &[0, 1],
+        _ => &[],
+    };
+    let arrived = there(cpu) && given.iter().all(|&r| cpu.r[r] == end.r[r]);
     let mut regs = Vec::new();
     for bank in 0..2 {
         for i in 0..16 {

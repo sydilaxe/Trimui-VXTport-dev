@@ -276,9 +276,9 @@ fn second_tier_matches_the_interpreter() {
         diverged.is_empty(),
         "programs diverge from the interpreter (program, frame): {diverged:?}"
     );
-    // Only x86-64 has the second tier: elsewhere the programs above ran on the first one.
+    // Other processors have no second tier: the programs above ran on the interpreter.
     assert!(
-        cfg!(not(target_arch = "x86_64")) || programs > count / 2,
+        cfg!(not(any(target_arch = "x86_64", target_arch = "aarch64"))) || programs > count / 2,
         "only {programs} of {count} programs ran on the second tier"
     );
 }

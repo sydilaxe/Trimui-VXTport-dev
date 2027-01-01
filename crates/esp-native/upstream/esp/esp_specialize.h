@@ -61,8 +61,13 @@ namespace esp
 	};
 }
 
-#if CHIPS_JIT_X86_64
+#if CHIPS_JIT_ASMJIT
+#if CHIPS_JIT_ARM64
+#include <asmjit/a64.h>
+#include <asmjit/arm/a64utils.h>
+#else
 #include <asmjit/x86.h>
+#endif
 
 namespace esp
 {
@@ -1144,34 +1149,6 @@ namespace esp
 			}
 		}
 
-		// Code. The values are emitted in order; a register is taken from the value used farthest ahead.
-
-		using Gp = asmjit::x86::Gp;
-		using Mem = asmjit::x86::Mem;
-		static constexpr unsigned kRegisters = 11;
-		struct Location
-		{
-			int reg = -1, stack = -1, home = -1;	// home: a slot that holds the value
-			unsigned nextUse = 0;
-		};
-		struct Cold
-		{
-			asmjit::Label entry, back;
-			Gp reg;
-		};
-		asmjit::x86::Assembler* a = nullptr;
-		Gp file[kRegisters];
-		int holder[kRegisters];
-		unsigned locked = 0;
-		std::vector<Location> location;
-		std::vector<std::vector<int>> uses;
-		std::vector<int> owner;	// per slot: the value whose home it is
-		std::vector<int> freeStack;
-		int stackSize = 0;
-		int now = 0;
-		std::vector<Cold> cold;
-		const Gp scratch = asmjit::x86::rax, ring = asmjit::x86::r12, eram = asmjit::x86::r13, state = asmjit::x86::rbp;
-
 		// Keeps what a store needs; returns the items to emit.
 		std::vector<Item> prune()
 		{
@@ -1216,6 +1193,37 @@ namespace esp
 			std::reverse(kept.begin(), kept.end());
 			return kept;
 		}
+
+#if CHIPS_JIT_ARM64
+#include "esp_specialize_arm64.inl"
+#else
+		// Code. The values are emitted in order; a register is taken from the value used farthest ahead.
+
+		using Gp = asmjit::x86::Gp;
+		using Mem = asmjit::x86::Mem;
+		static constexpr unsigned kRegisters = 11;
+		struct Location
+		{
+			int reg = -1, stack = -1, home = -1;	// home: a slot that holds the value
+			unsigned nextUse = 0;
+		};
+		struct Cold
+		{
+			asmjit::Label entry, back;
+			Gp reg;
+		};
+		asmjit::x86::Assembler* a = nullptr;
+		Gp file[kRegisters];
+		int holder[kRegisters];
+		unsigned locked = 0;
+		std::vector<Location> location;
+		std::vector<std::vector<int>> uses;
+		std::vector<int> owner;	// per slot: the value whose home it is
+		std::vector<int> freeStack;
+		int stackSize = 0;
+		int now = 0;
+		std::vector<Cold> cold;
+		const Gp scratch = asmjit::x86::rax, ring = asmjit::x86::r12, eram = asmjit::x86::r13, state = asmjit::x86::rbp;
 
 		bool usedLater(int v) const { return location[v].nextUse < uses[v].size(); }
 		int nextUse(int v) const { return usedLater(v) ? uses[v][location[v].nextUse] : std::numeric_limits<int>::max(); }
@@ -1716,6 +1724,7 @@ namespace esp
 				throw Unsupported();	// a larger frame would have to probe the stack
 			std::memcpy(code.sectionById(0)->buffer().data() + subEnd - 4, &size, 4);
 		}
+#endif
 
 		Specializer(const SpecRequest<N>& r, const CoreProgram (&g)[2]) : request(r), program(r.program), graphs(g) {}
 

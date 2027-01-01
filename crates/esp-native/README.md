@@ -17,11 +17,12 @@ with its own licence file.
 The vendored ESP files are the blobs of the commit above (git blob SHA-1 checked against the GitHub tree)
 with the changes below; the others are byte-identical.
 
-- **Second tier** (this repository, not upstream): `upstream/esp/esp_specialize.h` is new, and `esp.h`,
-  `esp_base.h` and `esp_jit_backend.h` are changed to use it. A program that has run for a while is compiled a
+- **Second tier** (this repository, not upstream): `upstream/esp/esp_specialize.h` and `esp_specialize_arm64.inl`
+  are new, and `esp.h`, `esp_base.h` and `esp_jit_backend.h` are changed to use it. A program that has run for a while is compiled a
   second time with its coefficients as constants, and `SecondTier::runSteady` runs many frames of it in
-  one loop while the host leaves the chip alone. x86-64 only; other hosts run the first tier. It gives the
-  same bits as the first tier (`tests/second_tier.rs`).
+  one loop while the host leaves the chip alone. For x86-64 and arm64. It gives the same bits as the first
+  tier (`tests/second_tier.rs`), with 1,900 to 2,900 instructions a frame on arm64 for the V-Synth's effects
+  where the first tier has 10,700 to 14,300.
 - `upstream/esp/esp_base.h` and `upstream/esp/esp_interpreter.h` each carry one added friend declaration (`StateImage`, for the
 chip state image; marked `esp-native: state image access`), and `esp_interpreter.h` carries a second
 (`ScheduleProbe`, for the kernel gate's lockstep probe; marked `esp-native: schedule probe`).

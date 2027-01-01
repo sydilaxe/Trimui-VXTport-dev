@@ -26,7 +26,7 @@ OBJ      := $(patsubst %.c,build/trimui/obj/%.o,$(notdir $(SRC)))
 VPATH    := src lib/brickio
 CFLAGS   ?= -O2
 CFLAGS   += -std=gnu11 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -Isrc -Ilib/brickio
-RUST     := $(shell find ../crates -name '*.rs' -o -name '*.cpp' -o -name '*.h' -o -name Cargo.toml)
+RUST     := $(shell find ../crates -name '*.rs' -o -name '*.cpp' -o -name '*.h' -o -name '*.inl' -o -name Cargo.toml)
 VERSION  := $(shell cat VERSION)
 CFLAGS   += -DVX_VERSION='"$(VERSION)"'
 STAGE    := build/mux/$(NAME)
