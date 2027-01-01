@@ -43,9 +43,6 @@ pub(super) fn sound_bands(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
     let mut old = [0u8; 8 + 32 * PAIRS];
     let size = 8 + 16 * count;
     ram.load_some(state, &mut old[..size])?;
-    for band in 0..bands as u32 {
-        ram.load_some(output.wrapping_add(band << 8), &mut [0; 8 * STEP][..8 * frames])?;
-    }
     let value = |b: &[u8], i: usize| f32::from_le_bytes(b[4 * i..4 * i + 4].try_into().expect("four bytes"));
     // Two filters together, each for both channels.
     let groups = count.div_ceil(2);
@@ -61,21 +58,20 @@ pub(super) fn sound_bands(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
         }
     }
     let mut was = [value(&old, 0), value(&old, 1)];
-    let mut out = [[0f32; 2 * STEP]; BANDS];
     let mut y = [[0f32; 4]; PAIRS];
-    for i in 0..frames {
-        let x = [value(&sound, 2 * i), value(&sound, 2 * i + 1)];
-        let d = [x[0] - was[0], x[1] - was[1]];
-        was = x;
-        filters(&k[..groups], &mut a[..groups], &mut b[..groups], &mut y[..groups], [d[0], d[1], d[0], d[1]]);
-        for (out, y) in out[..bands].iter_mut().zip(y.windows(2)) {
-            out[2 * i] = y[0][0] + y[0][2] + y[1][0];
-            out[2 * i + 1] = y[0][1] + y[0][3] + y[1][1];
+    ram.fill(output, (bands - 1 << 8) + 8 * frames, |out| {
+        for i in 0..frames {
+            let x = [value(&sound, 2 * i), value(&sound, 2 * i + 1)];
+            let d = [x[0] - was[0], x[1] - was[1]];
+            was = x;
+            filters(&k[..groups], &mut a[..groups], &mut b[..groups], &mut y[..groups], [d[0], d[1], d[0], d[1]]);
+            for (out, y) in out.chunks_mut(256).zip(y.windows(2)) {
+                let Some(out) = out[8 * i..].first_chunk_mut::<8>() else { return };
+                let y = [y[0][0] + y[0][2] + y[1][0], y[0][1] + y[0][3] + y[1][1]];
+                *out = (u64::from(y[0].to_bits()) | u64::from(y[1].to_bits()) << 32).to_le_bytes();
+            }
         }
-    }
-    for (band, out) in out[..bands].iter().enumerate() {
-        ram.store_floats(output.wrapping_add((band as u32) << 8), &out[..2 * frames]);
-    }
+    })?;
     let mut new = [0u8; 8 + 32 * PAIRS];
     let mut put = |i: usize, v: f32| new[4 * i..4 * i + 4].copy_from_slice(&v.to_le_bytes());
     put(0, was[0]);
@@ -110,9 +106,6 @@ pub(super) fn voice_bands(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
     let mut old = [0u8; 4 + 8 * MOST];
     let size = 4 + 16 * bands;
     ram.load_some(cpu.r[10], &mut old[..size])?;
-    for band in 0..bands as u32 {
-        ram.load_some(output.wrapping_add(band << 7), &mut [0; 4 * STEP][..4 * frames])?;
-    }
     let value = |b: &[u8], i: usize| f32::from_le_bytes(b[4 * i..4 * i + 4].try_into().expect("four bytes"));
     let groups = bands.div_ceil(2);
     let (mut k, mut a, mut b) = ([[[0f32; 4]; 3]; MOST / 4], [[0f32; 4]; MOST / 4], [[0f32; 4]; MOST / 4]);
@@ -124,20 +117,20 @@ pub(super) fn voice_bands(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
         b[n / 4][n % 4] = value(&old, 2 + 2 * n);
     }
     let mut was = value(&old, 0);
-    let mut out = [[0f32; STEP]; MOST / 2];
     let mut y = [[0f32; 4]; MOST / 4];
-    for i in 0..frames {
-        let x = sound.f(4 * i);
-        filters(&k[..groups], &mut a[..groups], &mut b[..groups], &mut y[..groups], [x - was; 4]);
-        was = x;
-        for (out, y) in out.as_chunks_mut::<2>().0.iter_mut().zip(&y[..groups]) {
-            out[0][i] = y[0] + y[1];
-            out[1][i] = y[2] + y[3];
+    ram.fill(output, (bands - 1 << 7) + 4 * frames, |out| {
+        for i in 0..frames {
+            let x = sound.f(4 * i);
+            filters(&k[..groups], &mut a[..groups], &mut b[..groups], &mut y[..groups], [x - was; 4]);
+            was = x;
+            for (out, y) in out.chunks_mut(256).zip(&y[..groups]) {
+                for (out, y) in out.chunks_mut(128).zip(y.as_chunks::<2>().0) {
+                    let Some(out) = out[4 * i..].first_chunk_mut::<4>() else { return };
+                    *out = (y[0] + y[1]).to_le_bytes();
+                }
+            }
         }
-    }
-    for (band, out) in out[..bands].iter().enumerate() {
-        ram.store_floats(output.wrapping_add((band as u32) << 7), &out[..frames]);
-    }
+    })?;
     let mut new = [0u8; 4 + 8 * MOST];
     let mut put = |i: usize, v: f32| new[4 * i..4 * i + 4].copy_from_slice(&v.to_le_bytes());
     put(0, was);
@@ -209,9 +202,7 @@ pub(super) fn loud_bands(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
     let mut high = Part::<0x20>::load(ram, cpu.r[13])?;
     let last: [f32; 9] = Part::<0x24>::load(ram, 0x893e_fb7c)?.floats(0);
     let output = cpu.r[8].wrapping_add(4 * cpu.r[9]);
-    for band in 0..=bands as u32 {
-        ram.load_some(output.wrapping_add(band << 7), &mut [0; 4 * STEP][..4 * frames])?;
-    }
+    ram.fill(output, (bands << 7) + 4 * frames, |_| ())?;
     let f = regs(cpu, banks(cpu)[0]);
     // The values of four bands next to each other.
     let groups = bands.div_ceil(4);
@@ -816,17 +807,18 @@ pub(super) fn follow(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
     Some(Done { pc: 0x893e_e324, steps: 32 * n as u64 })
 }
 
-/// How loud a band of the sound is to be, from the voice's bands that it follows, and where it goes from there.
-/// `r9` the band, `r10` the vocoder, `r8` four times the place of the band's shares; the rest is on the stack.
-pub(super) fn share(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
-    let band = cpu.r[9];
-    if band as usize >= ROOT_COUNT {
+/// The sound's bands as loud as the voice has them, in one. For each band: how loud it is to be, from the voice's
+/// bands that it follows, and where it goes from there; then it is added to both channels of the output as `spoken`
+/// does it. `r9` the first band, `r10` the vocoder, `r8` the place of the band's share; the rest is on the stack.
+pub(super) fn shares(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    const LIST: usize = 4 * ROOT_COUNT;
+    let stack = Part::<0x38>::load(ram, cpu.r[15])?;
+    let (first, me) = (cpu.r[9] as usize, cpu.r[10]);
+    let (frames, bands) = (stack.i(4) as usize, stack.i(8) as usize);
+    if first >= bands || bands > ROOT_COUNT || frames == 0 || frames > STEP {
         return None;
     }
-    let (o, me) = (4 * band, cpu.r[10]);
-    let stack = Part::<0x38>::load(ram, cpu.r[15])?;
-    let place = |i: usize| stack.i(i).cast_unsigned().wrapping_add(o);
-    let roots = Part::<{ 4 * ROOT_COUNT }>::load(ram, ROOTS)?;
+    let roots = Part::<LIST>::load(ram, ROOTS)?;
     // The value between two bands.
     let root = |at: f32| -> Option<f32> {
         let whole = at as i32;
@@ -838,47 +830,67 @@ pub(super) fn share(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
             fma(roots.f(4 * i + 4), part, roots.f(4 * i) * (1.0 - part))
         })
     };
-    let mut at = |place: u32| Some(Part::<4>::load(ram, place)?.f(0));
-    let speed = [at(me.wrapping_add(0x2d68))?, at(me.wrapping_add(0x2d6c))?];
-    let (up, down) = (at(me.wrapping_add(0x2cbc))?, at(me.wrapping_add(0x2cc0).wrapping_add(o))?);
-    let was: [f32; 2] = [at(place(0x18))?, at(place(0x24))?];
-    let [a, b]: [f32; 2] = [root(at(place(0x14))?)?, root(at(place(0x20))?)?];
-    let to: [f32; 2] = [fma(speed[1], was[0], speed[0] * a), fma(speed[1], was[1], speed[0] * b)];
-    let now: [f32; 4] = [at(place(0x1c))?, at(place(0x28))?, at(place(0x2c))?, at(place(0x30))?];
-    let shares = at(place(0x34))?;
-    let list = Part::<8>::load(ram, me.wrapping_add(0x2d4c))?;
-    let both = [0, 4].map(|i| list.i(i).cast_unsigned().wrapping_add(cpu.r[8]));
-    let both: [f32; 2] = [Part::<4>::load(ram, both[0])?.f(0), Part::<4>::load(ram, both[1])?.f(0)];
-    for (i, v) in [(0x18, to[0]), (0x24, to[1])] {
-        ram.store(place(i), &v.to_le_bytes());
+    let list = |i: usize| stack.i(i).cast_unsigned();
+    let follows = [Part::<LIST>::load(ram, list(0x14))?, Part::<LIST>::load(ram, list(0x20))?];
+    let mut to = [Part::<LIST>::load(ram, list(0x18))?, Part::<LIST>::load(ram, list(0x24))?];
+    let mut now = [Part::<LIST>::load(ram, list(0x1c))?, Part::<LIST>::load(ram, list(0x28))?];
+    let mut after = [Part::<LIST>::load(ram, list(0x2c))?, Part::<LIST>::load(ram, list(0x30))?];
+    let level = Part::<LIST>::load(ram, list(0x34))?;
+    let downs = Part::<{ LIST + 4 }>::load(ram, me.wrapping_add(0x2cbc))?;
+    let more = Part::<0x20>::load(ram, me.wrapping_add(0x2d4c))?;
+    let (rate, scale, up) = (stack.f(0x10), stack.f(0xc), downs.f(0));
+    let speed = [more.f(0x1c), Part::<4>::load(ram, me.wrapping_add(0x2d6c))?.f(0)];
+    let share = [0, 4].map(|i| more.i(i).cast_unsigned().wrapping_add(cpu.r[8]));
+    let share = [Part::<LIST>::load(ram, share[0])?, Part::<LIST>::load(ram, share[1])?];
+    let mut bytes = [0u8; 8 * STEP];
+    ram.load_some(list(0), &mut bytes[..8 * frames])?;
+    let mut sum = [[0f32; 2]; STEP];
+    let pair = |b: &[u8; 8]| {
+        let b = u64::from_le_bytes(*b);
+        [f32::from_bits(b as u32), f32::from_bits((b >> 32) as u32)]
+    };
+    for (s, b) in sum.iter_mut().zip(bytes.as_chunks::<8>().0) {
+        *s = pair(b);
     }
-    let (rate, scale) = (stack.f(0x10), stack.f(0xc));
-    let bank = banks(cpu)[0];
-    let mut f = regs(cpu, bank);
-    f[15] = now[0];
-    f[13] = (to[0] - now[0]) * rate;
-    f[7] = now[1];
-    f[6] = now[2];
-    f[9] = now[3];
-    f[1] = (to[1] - now[1]) * rate;
-    f[11] = if now[0] > now[2] { up } else { down } * scale;
-    f[10] = if now[1] > now[3] { up } else { down } * scale;
-    f[5] = shares * both[0];
-    f[4] = shares;
-    f[8] = both[1];
-    put_regs(cpu, bank, &f);
+    for n in first..bands {
+        let o = 4 * n;
+        let down = downs.f(4 + o);
+        let (mut a, mut b, mut step, mut part, mut loud) = ([0f32; 2], [0f32; 2], [0f32; 2], [0f32; 2], [0f32; 2]);
+        for c in 0..2 {
+            let new = fma(speed[1], to[c].f(o), speed[0] * root(follows[c].f(o))?);
+            to[c].put(o, new);
+            (a[c], b[c]) = (now[c].f(o), after[c].f(o));
+            step[c] = (new - a[c]) * rate;
+            part[c] = if a[c] > b[c] { up } else { down } * scale;
+            loud[c] = level.f(o) * share[c].f(o - 4 * first);
+        }
+        ram.load_some(me.wrapping_add(0x24).wrapping_add((n as u32) << 8), &mut bytes[..8 * frames])?;
+        for (s, x) in sum[..frames].iter_mut().zip(bytes.as_chunks::<8>().0) {
+            let x = pair(x);
+            for c in 0..2 {
+                b[c] = fma(a[c] - b[c], part[c], b[c]);
+                a[c] += step[c];
+                s[c] = fma(x[c] * b[c], loud[c], s[c]);
+            }
+        }
+        for c in 0..2 {
+            now[c].put(o, a[c]);
+            after[c].put(o, b[c]);
+        }
+    }
+    ram.store_floats(list(0), sum[..frames].as_flattened());
+    for part in [to, now, after].as_flattened() {
+        part.store(ram);
+    }
+    // As the last band leaves them; the caller gets its own back right after this.
+    let o = 4 * (bands as u32 - 1);
+    cpu.r[8] = cpu.r[8].wrapping_add(4 * (bands - first) as u32);
+    cpu.r[9] = bands as u32;
+    cpu.r[11] = list(0x34);
+    cpu.r[12] = list(0x1c).wrapping_add(o);
     cpu.r[13] = o;
-    cpu.r[12] = place(0x1c);
-    cpu.r[14] = place(0x28);
-    cpu.r[7] = place(0x2c);
-    cpu.r[1] = place(0x30);
-    cpu.r[6] = me.wrapping_add(0x24).wrapping_add(band << 8);
-    cpu.r[2] = stack.i(0).cast_unsigned();
-    cpu.r[11] = stack.i(0x34).cast_unsigned();
-    cpu.r[4] = 0x2d50;
-    cpu.r[0] = cpu.r[8];
-    cpu.pr = 0x893f_2056;
-    Some(Done { pc: 0x893f_2122, steps: 155 })
+    cpu.r[14] = list(0x28).wrapping_add(o);
+    Some(Done { pc: 0x893f_216e, steps: (bands - first) as u64 * (165 + 23 * frames as u64) })
 }
 
 /// The output gets a channel's sound, whose loudness moves by steps. `r6` the output, `r5` the sound, `r2` how many

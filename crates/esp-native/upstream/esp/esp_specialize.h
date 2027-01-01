@@ -1895,6 +1895,9 @@ namespace esp
 				drop();
 			if (!m_kernel)
 			{
+				// A live word can be what a compile failed on: try again as soon as it is a constant.
+				if (m_failedLive && m_frame < m_retry && m_frame % kSettleFrames == 0 && ip.coolWords(m_frame, kCoolFrames / 4))
+					m_retry = m_frame;
 				if (!m_compiler.inFlight() && m_frame >= m_retry && m_frame - ip.lastConstantWordWrite() >= kSettleFrames)
 				{
 					ip.coolWords(m_frame, kCoolFrames / 4);
@@ -2034,6 +2037,7 @@ namespace esp
 			for (unsigned slot = 0; slot < r.state.size(); ++slot)
 				r.state[slot] = slots.read(ip.runtime(), slot);
 			m_requestInputs = m_inputs.written;
+			m_requestLive = r.live[0].any() || r.live[1].any();
 		}
 		void adopt(Ip& ip, const Key& key)
 		{
@@ -2054,8 +2058,10 @@ namespace esp
 				m_retryDelay = m_failedStructure == key.structure ? std::min(m_retryDelay * 2, kLongestRetry) : kRetryFrames;
 				m_failedStructure = key.structure;
 				m_retry = m_frame + m_retryDelay;
+				m_failedLive = m_requestLive;
 				return;
 			}
+			m_failedLive = false;
 			if (m_kernel)
 				drop();
 			m_kernel = std::move(result);
@@ -2078,6 +2084,7 @@ namespace esp
 		SpecInputs m_inputs;
 		std::bitset<IRAM_SIZE> m_seen, m_writing, m_requestInputs;
 		std::bitset<IRAM_SIZE> m_assumedInputs;	// inputs the kernel takes as constants
+		bool m_requestLive = false, m_failedLive = false;	// whether any word was live in the request, in the failed one
 		bool m_entered = false;		// the state is one the kernel left, or was checked
 		uint64_t m_frame = 0, m_refresh = 0, m_retry = 0, m_retryDelay = kRetryFrames, m_refused = 0;
 		uint64_t m_failedStructure = ~0ull, m_tailGeneration = ~0ull;

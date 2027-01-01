@@ -1176,6 +1176,14 @@ impl Board {
         }
     }
 
+    /// Let `fill` change `len` bytes of RAM at physical address `addr`. `None` if they are not all in one bank.
+    #[inline]
+    pub(crate) fn fill_ram(&mut self, addr: u32, len: usize, fill: impl FnOnce(&mut [u8])) -> Option<()> {
+        fill(self.ram_slice_mut(addr, len)?);
+        self.ram_range_written(addr, len);
+        Some(())
+    }
+
     /// RAM to write into; [`Board::ram_range_written`] has to be told.
     #[inline]
     fn ram_slice_mut(&mut self, addr: u32, len: usize) -> Option<&mut [u8]> {

@@ -38,6 +38,14 @@ pub(crate) trait Ram {
     /// At most a page.
     fn store<const N: usize>(&mut self, at: u32, bytes: &[u8; N]);
     fn store_some(&mut self, at: u32, bytes: &[u8]);
+    /// Lets `fill` change `len` bytes at `at` where they are.
+    fn fill(&mut self, at: u32, len: usize, fill: impl FnOnce(&mut [u8])) -> Option<()> {
+        let mut bytes = vec![0; len];
+        self.load_some(at, &mut bytes)?;
+        fill(&mut bytes);
+        self.store_some(at, &bytes);
+        Some(())
+    }
     /// Whether the picture that the display shows has `len` bytes at `at`, for [`Ram::show`].
     fn shows(&self, _at: u32, _len: usize) -> bool {
         false
@@ -79,6 +87,10 @@ impl Ram for Board {
     #[inline(always)]
     fn store_some(&mut self, at: u32, bytes: &[u8]) {
         self.put(at & PHYS, bytes);
+    }
+    #[inline(always)]
+    fn fill(&mut self, at: u32, len: usize, fill: impl FnOnce(&mut [u8])) -> Option<()> {
+        self.fill_ram(at & PHYS, len, fill)
     }
     fn shows(&self, at: u32, len: usize) -> bool {
         self.picture_index(at & PHYS, len).is_some()
@@ -552,7 +564,7 @@ const ROUTINES: [Entry; 211] = [
     Entry { pc: 0x893b_1b10, code: &[(0x893b_1b10, 0x2a, 0x3dd1_f4da_d662_735a)] },
     Entry { pc: 0x893e_d0f2, code: &[(0x893e_d0f2, 0x14c, 0x3d66_feff_6bd3_1649)] },
     Entry { pc: 0x893e_e2e4, code: &[(0x893e_e2e4, 0x40, 0x8298_657d_a588_1c7d)] },
-    Entry { pc: 0x893f_1fbc, code: &[(0x893f_1fbc, 0x166, 0x5cfb_5db2_a8ba_addd), (0x893e_ddf0, 0xa, 0x6072_a544_d583_63f2), (0x893f_21d8, 0x4, 0xe3bf_1237_42f2_fca3), (0x893e_de40, 0x4, 0x1192_7d17_07c4_d5c0)] },
+    Entry { pc: 0x893f_1fbc, code: &[(0x893f_1fbc, 0x1b2, 0xa32e_754d_1170_d824), (0x893e_ddf0, 0xa, 0x6072_a544_d583_63f2), (0x893f_21d8, 0x4, 0xe3bf_1237_42f2_fca3), (0x893e_de40, 0x4, 0x1192_7d17_07c4_d5c0)] },
     Entry { pc: 0x894d_f240, code: &[(0x894d_eb20, 0x9c0, 0xd625_3da0_016c_cd37), (0x894e_71c0, 0x152, 0xaa18_d47d_7d9b_a82b), (0x894e_73c0, 0x160, 0xdc2d_01de_cd70_5c5d), (0x894e_75d0, 0x4b0, 0x10c0_3853_bc26_fa46), (0x894d_96d0, 0x7a, 0x310a_7ca6_d013_e1ed), (0x894d_f760, 0x114, 0x7817_d6ec_3b62_4c8a), (0x894e_6a90, 0x618, 0xb805_62c5_ba7c_ad8e), (0x8953_1c80, 0x14a, 0x2192_2e4a_96de_f21f), (0x8953_1a28, 0x11c, 0xe10b_d0cd_d8e4_5912), (0x8953_1b78, 0xce, 0xd49e_d464_3714_2599), (0x8953_2ea8, 0x7e, 0x683f_e9a0_d43a_10be), (0x8952_ff9c, 0x32, 0x6ebf_e878_19cc_47d9)] },
     Entry { pc: 0x894f_5cc0, code: &[(0x894f_5cc0, 0x4a, 0x384b_d903_0c50_d006), (0x894f_0080, 0xa8, 0x0d13_cb45_b4d7_104d), (0x894e_f520, 0x1aa, 0xb4b7_01d0_4daa_c214), (0x8801_04e0, 0x14a, 0x5ac6_9b37_a3f8_b180), (0x8801_06c0, 0x13a, 0x8707_ab48_a059_796e)] },
     Entry { pc: 0x894e_bb10, code: &[(0x894e_bb10, 0x2c, 0x3266_9052_b648_6d16), (0x894e_bba4, 0x4, 0x2570_0f7c_2188_96a1), (0x894e_bbb8, 0x4, 0x28df_19aa_a5ee_627c), (0x894d_f600, 0x4c, 0xbfee_54e3_8960_097f), (0x894d_f730, 0x4, 0x5f87_6ca2_17b1_ca13), (0x894e_0480, 0x4a, 0x321e_c514_3851_2c9b), (0x894e_0504, 0x4, 0xa04e_b00f_ce1b_01f5)] },
@@ -849,7 +861,7 @@ fn work(i: usize, cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
         180 => vc2::numbers_only(cpu, ram),
         181 => vc2::height(cpu, ram),
         182 => vc2::follow(cpu, ram),
-        183 => vc2::share(cpu, ram),
+        183 => vc2::shares(cpu, ram),
         184 => control::envelope(cpu, ram),
         185 => control::hand_envelope(cpu, ram),
         186 => control::settings_of_all(cpu, ram),
