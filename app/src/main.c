@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* VXT Brick: the V-Synth XT emulator (vxt.h) as a standalone app for the TrimUI Brick Pro on MustardOS.
+/* VXT Brick: the V-Synth XT emulator (vxt.h) as a standalone app for the TrimUI Brick Pro on MustardOS
+ * and for any other Linux.
  *
  * The synth's own screen fills the display, with a line of status below. The buttons are the front panel; held R2
  * (or F1) makes them eight keys to play. Sound and MIDI go through brickio: a USB interface first, both ways, and
@@ -32,6 +33,7 @@
 
 #include "../vxt.h"
 #include "brick_input.h"
+#include "desk_input.h"
 #include "gfx.h"
 #include "midi.h"
 #include "namepop.h"
@@ -40,7 +42,7 @@
 #include "uapanel.h"
 #include "usbaudio.h"
 
-#define W 1024
+#define W 1024 /* the Brick Pro's screen; elsewhere the size of a window to begin with */
 #define H 768
 #define RATE 44100
 #define STRIP_Y 450 /* the status line in the 640 x 480 picture: rows 450 to 479, the bottom 48 of the screen */
@@ -392,6 +394,7 @@ static SDL_Renderer *ren;
 static SDL_Texture *tex_ui, *tex_lcd;
 static uint32_t ui[SCREEN_W * SCREEN_H], lcd[VXT_LCD_W * VXT_LCD_H];
 static int screen_reset;
+static struct { int w, h; SDL_Rect box, lcd, strip; } at; /* see layout() */
 static Uint32 last_rebuild;
 
 static void make_screen(int renderer)
@@ -419,6 +422,7 @@ static void make_screen(int renderer)
     if (tex_lcd)
         SDL_SetTextureBlendMode(tex_lcd, SDL_BLENDMODE_NONE);
     last_rebuild = SDL_GetTicks();
+    at.w = 0; /* for layout() to do it again */
 }
 
 /* MustardOS on the Brick Pro: run wake_screen.sh once the window shows (double fork: never waited for) */
@@ -439,7 +443,28 @@ static void screen_wake(void)
         waitpid(p, NULL, 0);
 }
 
+/* Where things are, in the screen's pixels: box, the 640 x 480 picture; on the synth's page the LCD and the status line.
+ * On the Brick Pro the LCD has three pixels for each of its own. Where a whole number of them leaves much of another
+ * screen unused, they are as large as will fit, and smoothed. */
+static int layout(void)
+{
+    int w = W, h = H;
+    if (!ren || SDL_GetRendererOutputSize(ren, &w, &h) < 0 || w < 1 || h < 1 || (w == at.w && h == at.h))
+        return 0;
+    int bw = SDL_min(w, h * 4 / 3), bh = bw * 3 / 4, k = bw * 15 / 16 / VXT_LCD_W;
+    int sharp = k && k * VXT_LCD_W * 10 >= bw * 8;
+    int lw = sharp ? k * VXT_LCD_W : bw * 15 / 16, lh = lw * 3 / 4, sh = bh / 16;
+    at.w = w, at.h = h;
+    at.box = (SDL_Rect){(w - bw) / 2, (h - bh) / 2, bw, bh};
+    at.lcd = (SDL_Rect){(w - lw) / 2, (h - lh - sh) / 2, lw, lh};
+    at.strip = (SDL_Rect){at.box.x, at.lcd.y + lh, bw, sh};
+    if (tex_lcd)
+        SDL_SetTextureScaleMode(tex_lcd, sharp ? SDL_ScaleModeNearest : SDL_ScaleModeLinear);
+    return 1;
+}
+
 /* full: the 640 x 480 picture on the whole screen; else the LCD with the picture's status line below it */
+static int uncovered; /* the window shows nothing of what was drawn */
 static int lcd_fresh, strip_fresh; /* there is something new in lcd, and in the status line */
 static void present(int full)
 {
@@ -447,11 +472,13 @@ static void present(int full)
     static uint32_t ui_shown[SCREEN_W * SCREEN_H];
     static Uint32 shown_at;
     const int top = full ? 0 : STRIP_Y * SCREEN_W, rest = SCREEN_W * SCREEN_H - top;
-    int all = screen_reset || full != was_full || frames < 200 || SDL_GetTicks() - shown_at > 1000;
+    if (layout())
+        uncovered = 1;
+    int all = uncovered || screen_reset || full != was_full || frames < 200 || SDL_GetTicks() - shown_at > 1000;
     /* In play nothing is compared: the pictures are twice as large as the cache that the synth needs. */
     int ui_new = all || (full ? memcmp(ui, ui_shown, sizeof ui) != 0 : strip_fresh);
     int lcd_new = all || (!full && lcd_fresh);
-    lcd_fresh = strip_fresh = 0;
+    lcd_fresh = strip_fresh = uncovered = 0;
     frames++;
     /* The same picture: the processor is the synth's. But a new one is handed over some times more, for a screen that
      * shows what it was given only when the next one comes. */
@@ -470,7 +497,7 @@ static void present(int full)
     for (int i = 0; lcd_new && i < VXT_LCD_W * VXT_LCD_H; i++)
         lcd[i] |= 0xFF000000u;
     if (screen_reset)
-        make_screen(screen_reset == 2), screen_reset = 0;
+        make_screen(screen_reset == 2), screen_reset = 0, layout();
     was_full = full;
     int bad = !ren || !tex_ui || !tex_lcd;
     if (!bad) {
@@ -481,14 +508,13 @@ static void present(int full)
             bad |= SDL_UpdateTexture(tex_ui, &part, ui + top, SCREEN_W * 4) < 0;
         }
         if (full)
-            bad |= SDL_RenderCopy(ren, tex_ui, NULL, NULL) < 0;
+            bad |= SDL_RenderCopy(ren, tex_ui, NULL, &at.box) < 0;
         else {
-            SDL_Rect screen = {(W - 960) / 2, 0, 960, 720};
-            SDL_Rect from = {0, STRIP_Y, SCREEN_W, SCREEN_H - STRIP_Y}, to = {0, 720, W, H - 720};
+            SDL_Rect from = {0, STRIP_Y, SCREEN_W, SCREEN_H - STRIP_Y};
             if (lcd_new)
                 bad |= SDL_UpdateTexture(tex_lcd, NULL, lcd, VXT_LCD_W * 4) < 0;
-            bad |= SDL_RenderCopy(ren, tex_lcd, NULL, &screen) < 0;
-            bad |= SDL_RenderCopy(ren, tex_ui, &from, &to) < 0;
+            bad |= SDL_RenderCopy(ren, tex_lcd, NULL, &at.lcd) < 0;
+            bad |= SDL_RenderCopy(ren, tex_ui, &from, &at.strip) < 0;
         }
         SDL_RenderPresent(ren);
     }
@@ -1132,14 +1158,16 @@ static void draw_menu(void)
     }
 }
 
+enum { FILE_ROWS = 12 };
+static int files_top(void) { return SDL_max(0, SDL_min(file_sel - FILE_ROWS / 2, nfiles - FILE_ROWS)); }
+
 static void draw_files(void)
 {
-    enum { ROWS = 12 };
     draw_box(files_dir, picking == PICK_CARD ? "A insert or open  left: folder up  B back"
              : picking == PICK_PROJECT ? "A load or open  left: folder up  B back"
                                     : "A import  X mark  START: all, or the marked  B back");
-    int top = SDL_max(0, SDL_min(file_sel - ROWS / 2, nfiles - ROWS));
-    for (int i = top; i < nfiles && i < top + ROWS; i++) {
+    int top = files_top();
+    for (int i = top; i < nfiles && i < top + FILE_ROWS; i++) {
         int y = 66 + (i - top) * 30;
         if (i == file_sel)
             gfx_fill(38, y - 5, 564, 28, C_SEL);
@@ -1279,9 +1307,19 @@ static void synth_button(int b, int down)
 /* the sticks: left bends and modulates; right moves the pen or the Time Trip pad. Sent when a value changes */
 /* The knobs under the screen, by their red numbers on it. The synth is told a knob's place, not its steps, and does
  * not say where its value is: each starts in the middle, so the first turn may jump. */
+static float knob_at[8] = {64, 64, 64, 64, 64, 64, 64, 64};
+static void knob_turn(int knob, float by)
+{
+    int was = (int)knob_at[knob];
+    knob_at[knob] = SDL_max(0.f, SDL_min(127.f, knob_at[knob] + by));
+    if ((int)knob_at[knob] != was) {
+        vxt_knob(vxt, knob, (int)knob_at[knob]);
+        say(0, "knob %d: %d", knob + 1, (int)knob_at[knob]);
+    }
+}
+
 static void knob_stick(void)
 {
-    static float at[8] = {64, 64, 64, 64, 64, 64, 64, 64};
     static int knob;
     static Uint32 last, next;
     Uint32 now = SDL_GetTicks();
@@ -1296,12 +1334,7 @@ static void knob_stick(void)
     }
     if (y == 0.f || fabsf(x) > fabsf(y))
         return;
-    int was = (int)at[knob];
-    at[knob] = SDL_max(0.f, SDL_min(127.f, at[knob] + y * fabsf(y) * step));
-    if ((int)at[knob] != was) {
-        vxt_knob(vxt, knob, (int)at[knob]);
-        say(0, "knob %d: %d", knob + 1, (int)at[knob]);
-    }
+    knob_turn(knob, y * fabsf(y) * step);
 }
 
 static void sticks(void)
@@ -1411,6 +1444,8 @@ static void synth_log(void)
     sum = count = peak = 0, drops = s.dropouts, said = SDL_GetTicks();
 }
 
+static const char *menu_hint(void) { return di_here() ? "F1 or a tap here: menu" : "MENU: samples, cards, quit"; }
+
 static int strip_drawn; /* what is in ui is the status line's last picture */
 static void draw_strip(void)
 {
@@ -1428,7 +1463,7 @@ static void draw_strip(void)
         if (set.system == VXT_VC2 || u.have_input || atomic_load(&test_voice))
             mic_says(mic, sizeof mic, u.have_input);
         if (set.system != VXT_VC2)
-            snprintf(mic + strlen(mic), sizeof mic - strlen(mic), "%sMENU: samples, cards, quit", mic[0] ? "     " : "");
+            snprintf(mic + strlen(mic), sizeof mic - strlen(mic), "%s%s", mic[0] ? "     " : "", menu_hint());
     }
     snprintf(now, sizeof now, "%s\n%s\n%d%s", r, mic, saying ? 1 + toast_bad : 0, saying ? toast : "");
     if (strip_drawn && !strcmp(now, shown))
@@ -1440,7 +1475,7 @@ static void draw_strip(void)
     if (saying)
         text_fit(12, STRIP_Y + 7, SCREEN_W - 36 - gfx_text_w(r, FONT_SMALL), toast, toast_bad ? C_WARN : C_FG, 0);
     else
-        gfx_text(12, STRIP_Y + 7, mic[0] ? mic : "MENU: samples, cards, quit", C_DIM, FONT_SMALL);
+        gfx_text(12, STRIP_Y + 7, mic[0] ? mic : menu_hint(), C_DIM, FONT_SMALL);
 }
 
 static void lines(int y, const char *const *l)
@@ -1548,6 +1583,112 @@ static void button(int b, int down)
         synth_button(b, 1);
 }
 
+/* ================================================================ mouse, touch screen and piano keys */
+static int list_open(void) { return page != PAGE_SYNTH || uap_is_open() || np_is_open(); }
+
+static void tap_button(int b) { button(b, 1), button(b, 0); }
+
+/* a tap on a list: on a row of it, or outside, which goes back */
+static void tap_list(int x, int y, int right)
+{
+    if (x < 30 || x >= 610 || y < 20 || y >= 428) {
+        tap_button(BI_B);
+        return;
+    }
+    if (page == PAGE_MENU && y >= 58 && y < 58 + 24 * M_COUNT) {
+        int i = (y - 58) / 24;
+        char l[200], v[200];
+        menu_row(i, l, v, sizeof l);
+        menu_sel = i;
+        int less = v[0] == '<' && (right || (x > 320 && x < 590 - SDL_min(270, gfx_text_w(v, FONT_SMALL)) / 2));
+        tap_button(less ? BI_LEFT : v[0] == '<' ? BI_RIGHT : BI_A);
+    }
+    if (page == PAGE_FILES && y >= 61) { /* the first tap chooses a row, the next one opens it */
+        int i = files_top() + (y - 61) / 30;
+        if (i >= nfiles || i >= files_top() + FILE_ROWS)
+            return;
+        if (i == file_sel)
+            tap_button(BI_A);
+        file_sel = i < nfiles ? i : file_sel;
+    }
+}
+
+static void mouse_event(const SDL_Event *e)
+{
+    static int drawing, menu; /* what the button held down does */
+    int ww = 0, wh = 0, ready = vxt && state == VXT_READY;
+    if (e->type == SDL_MOUSEWHEEL) {
+        int d = e->wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -e->wheel.y : e->wheel.y, k = di_knob();
+        if (atomic_load(&speed_on) || !d)
+            return;
+        if (list_open())
+            tap_button(d > 0 ? BI_UP : BI_DOWN);
+        else if (ready && k >= 0)
+            knob_turn(k, 2.f * (float)d);
+        else if (ready)
+            vxt_dial(vxt, d);
+        return;
+    }
+    int motion = e->type == SDL_MOUSEMOTION;
+    SDL_GetWindowSize(win, &ww, &wh); /* its points may be larger than the screen's pixels */
+    SDL_Point p = {(motion ? e->motion.x : e->button.x) * at.w / SDL_max(1, ww), (motion ? e->motion.y : e->button.y) * at.h / SDL_max(1, wh)};
+    if (motion && !drawing)
+        return;
+    if (e->type == SDL_MOUSEBUTTONUP) {
+        if (drawing && vxt)
+            vxt_touch(vxt, 0, 0, 0);
+        if (menu)
+            button(BI_MENU, 0);
+        drawing = menu = 0;
+        return;
+    }
+    if (!motion && !list_open() && SDL_PointInRect(&p, &at.strip)) {
+        menu = 1;
+        button(BI_MENU, 1);
+    } else if (drawing || (ready && !list_open() && SDL_PointInRect(&p, &at.lcd))) {
+        int x = (p.x - at.lcd.x) * VXT_LCD_W / at.lcd.w, y = (p.y - at.lcd.y) * VXT_LCD_H / at.lcd.h;
+        drawing = 1;
+        if (vxt && !list_open() && !atomic_load(&speed_on))
+            vxt_touch(vxt, SDL_max(0, SDL_min(VXT_LCD_W - 1, x)), SDL_max(0, SDL_min(VXT_LCD_H - 1, y)), 1);
+    } else if (!motion && page != PAGE_SYNTH && !uap_is_open() && !np_is_open() && !atomic_load(&speed_on))
+        tap_list((p.x - at.box.x) * SCREEN_W / at.box.w, (p.y - at.box.y) * SCREEN_H / at.box.h, e->button.button == SDL_BUTTON_RIGHT);
+}
+
+/* the letters as a piano */
+static void piano_event(const SDL_KeyboardEvent *e)
+{
+    static unsigned char sent[17]; /* each key's note, plus 1 */
+    int k = di_note(e->keysym.scancode);
+    if (k == -1 || e->repeat)
+        return;
+    if (k >= 0 && sent[k])
+        ui_midi(0x80, sent[k] - 1, 0), sent[k] = 0;
+    if (e->type != SDL_KEYDOWN || list_open() || !vxt || state != VXT_READY || (e->keysym.mod & (KMOD_CTRL | KMOD_ALT | KMOD_GUI)))
+        return;
+    if (k < 0) {
+        octave = SDL_max(-4, SDL_min(4, octave + (k == -2 ? -1 : 1)));
+        say(0, "octave %+d", octave);
+        return;
+    }
+    int n = SDL_max(0, SDL_min(127, 60 + 12 * octave + k));
+    sent[k] = (unsigned char)(n + 1);
+    ui_midi(0x90, n, 100);
+}
+
+static void desk_event(const SDL_Event *e)
+{
+    if (!di_here())
+        return;
+    if (e->type == SDL_MOUSEBUTTONDOWN || e->type == SDL_MOUSEBUTTONUP || e->type == SDL_MOUSEMOTION || e->type == SDL_MOUSEWHEEL)
+        mouse_event(e);
+    if (e->type == SDL_KEYDOWN || e->type == SDL_KEYUP)
+        piano_event(&e->key);
+    if (e->type == SDL_KEYDOWN && e->key.keysym.scancode == SDL_SCANCODE_F11 && !e->key.repeat)
+        SDL_SetWindowFullscreen(win, SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
+    if (e->type == SDL_WINDOWEVENT && (e->window.event == SDL_WINDOWEVENT_EXPOSED || e->window.event == SDL_WINDOWEVENT_SIZE_CHANGED))
+        uncovered = 1;
+}
+
 /* the lists' D-pad repeats while it is held */
 static void list_repeat(void)
 {
@@ -1567,7 +1708,8 @@ static void list_repeat(void)
 /* ================================================================ tests */
 /* VX_TEST: a file of what to do and when, in milliseconds after the synth is ready: "<ms> press <button name>",
  * "<ms> release <button name>", "<ms> voice <0|1..>" (a buzz as the audio input's left side; below 0: its right), "<ms> stick <0|1> <x> <y>",
- * "<ms> touch <x> <y>" and "<ms> lift" on the synth's screen, "<ms> midi <3 bytes>", "<ms> shot <file.bmp>", "<ms> quit" */
+ * "<ms> touch <x> <y>" and "<ms> lift" on the synth's screen, "<ms> midi <3 bytes>",
+ * "<ms> key <1|0> <SDL's name of it>", "<ms> click <x> <y>", "<ms> shot <file.bmp>", "<ms> quit" */
 static FILE *test;
 static long test_at = -1;
 static char test_do[300];
@@ -1605,6 +1747,7 @@ static void test_tick(int full)
         if (!strcmp(what, "stick") && sscanf(arg, "%d %f %f", &i, &x, &y) == 3 && (i == 0 || i == 1))
             sx[i] = x, sy[i] = y;
         int a, b, c;
+        char name[16];
         if (vxt && !strcmp(what, "touch") && sscanf(arg, "%d %d", &a, &b) == 2)
             vxt_touch(vxt, a, b, 1);
         if (vxt && !strcmp(what, "lift"))
@@ -1612,12 +1755,23 @@ static void test_tick(int full)
         if (!strcmp(what, "midi") && sscanf(arg, "%i %i %i", &a, &b, &c) == 3)
             ui_midi(a, b, c);
         if (!strcmp(what, "shot")) {
-            SDL_Surface *s = SDL_CreateRGBSurfaceWithFormat(0, W, H, 32, SDL_PIXELFORMAT_ARGB8888);
             present(full);
+            SDL_Surface *s = SDL_CreateRGBSurfaceWithFormat(0, at.w, at.h, 32, SDL_PIXELFORMAT_ARGB8888);
             if (s && SDL_RenderReadPixels(ren, NULL, SDL_PIXELFORMAT_ARGB8888, s->pixels, s->pitch) == 0)
                 SDL_SaveBMP(s, arg);
             SDL_FreeSurface(s);
         }
+        if (!strcmp(what, "key") && sscanf(arg, "%d %15[^\n]", &a, name) == 2) { /* 1 or 0, and the key's name */
+            SDL_Event k = {.type = a ? SDL_KEYDOWN : SDL_KEYUP};
+            k.key.keysym.scancode = SDL_GetScancodeFromName(name);
+            SDL_PushEvent(&k);
+        }
+        if (!strcmp(what, "click") && sscanf(arg, "%d %d", &a, &b) == 2) /* in the window's points */
+            for (int down = 1; down >= 0; down--) {
+                SDL_Event k = {.type = down ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP};
+                k.button.button = SDL_BUTTON_LEFT, k.button.x = a, k.button.y = b;
+                SDL_PushEvent(&k);
+            }
         if (!strcmp(what, "voice"))
             atomic_store(&test_voice, atoi(arg));
         if (!strcmp(what, "quit"))
@@ -1631,6 +1785,11 @@ static void test_tick(int full)
 /* ================================================================ main */
 int main(void)
 {
+    if (di_here()) { /* the system is not the app's to set up: no governor, interrupts, Wi-Fi, drivers or PipeWire */
+        static const char *const leave[][2] = {{"VX_TUNE", "0"}, {"VX_DRIVER", "builtin"}, {"VX_IRQ", "0"}, {"VX_USBPM", "0"}, {"VX_PIPEWIRE", "keep"}};
+        for (int i = 0; i < (int)SDL_arraysize(leave); i++)
+            setenv(leave[i][0], leave[i][1], 0);
+    }
     /* the engine has four threads of its own: every core for them, brickio's audio thread comes first by priority */
     setenv("VX_PIN", "0", 0);
     ua_pin("VX");
@@ -1641,13 +1800,16 @@ int main(void)
     mallopt(M_TRIM_THRESHOLD, 32 << 20);
     settings_load();
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
-    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_JOYSTICK) < 0) {
+    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | (di_here() ? SDL_INIT_GAMECONTROLLER : SDL_INIT_JOYSTICK)) < 0) {
         fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
         return 1;
     }
-    SDL_ShowCursor(SDL_DISABLE);
-    win = SDL_CreateWindow("VXT Brick", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, W, H,
-                           SDL_WINDOW_SHOWN | (env_int("VX_WINDOWED", 0) ? 0 : SDL_WINDOW_FULLSCREEN));
+    /* a window on a desktop, the whole screen without one */
+    const char *video = SDL_GetCurrentVideoDriver();
+    int desktop = di_here() && video && (!strcmp(video, "x11") || !strcmp(video, "wayland"));
+    Uint32 shape = env_int("VX_WINDOWED", desktop) ? SDL_WINDOW_RESIZABLE : di_here() ? SDL_WINDOW_FULLSCREEN_DESKTOP : SDL_WINDOW_FULLSCREEN;
+    SDL_ShowCursor(desktop ? SDL_ENABLE : SDL_DISABLE);
+    win = SDL_CreateWindow("VXT Brick", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, W, H, SDL_WINDOW_SHOWN | SDL_WINDOW_ALLOW_HIGHDPI | shape);
     if (!win)
         return 1;
     make_screen(1);
@@ -1682,8 +1844,10 @@ int main(void)
             else if (e.type == SDL_JOYDEVICEADDED)
                 bi_open_joysticks();
             ua_event(&e);
+            desk_event(&e);
             BiEvent ev[8];
             int n = bi_event(&e, ev, 8);
+            n += di_event(&e, list_open(), ev + n, 8 - n);
             if (n && ev[0].type != BI_EV_STICK && !pressed_at)
                 pressed_at = e.common.timestamp;
             for (int i = 0; i < n; i++)
