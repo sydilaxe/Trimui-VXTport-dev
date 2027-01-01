@@ -1364,9 +1364,14 @@ static void synth_button(int b, int down)
 static void knob_stick(void)
 {
     static float at[8] = {64, 64, 64, 64, 64, 64, 64, 64};
-    static Uint32 last, next;
+    static Uint32 last, next, far;
     Uint32 now = SDL_GetTicks();
-    float x = sx[1], y = sy[1], step = 0.15f * (float)SDL_min(now - last, 100u); /* end to end in under a second */
+    float x = sx[1], y = sy[1], a = fabsf(y);
+    /* A little push is a few steps a second, a full one 40, and 110 once it has been held for a second and a half. */
+    if (a < 0.9f)
+        far = now;
+    float held = SDL_min(1.f, SDL_max(0.f, ((float)(now - far) - 700.f) / 800.f));
+    float step = (0.04f + 0.07f * held) * (float)SDL_min(now - last, 100u);
     last = now;
     if (fabsf(x) < 0.5f)
         next = 0;
@@ -1378,10 +1383,12 @@ static void knob_stick(void)
     if (y == 0.f || fabsf(x) > fabsf(y))
         return;
     int was = (int)at[stick_knob];
-    at[stick_knob] = SDL_max(0.f, SDL_min(127.f, at[stick_knob] + y * fabsf(y) * step));
+    at[stick_knob] = SDL_max(0.f, SDL_min(127.f, at[stick_knob] + y * a * a * step));
     if ((int)at[stick_knob] != was) {
         vxt_knob(vxt, stick_knob, (int)at[stick_knob]);
-        say(0, "knob %d: %d", stick_knob + 1, (int)at[stick_knob]);
+        /* not in the log: it may be 100 a second */
+        snprintf(toast, sizeof toast, "knob %d: %d", stick_knob + 1, (int)at[stick_knob]);
+        toast_bad = 0, toast_until = now + 3000;
     }
 }
 

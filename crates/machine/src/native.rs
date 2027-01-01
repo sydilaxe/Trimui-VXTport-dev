@@ -140,7 +140,7 @@ const BANDS: [(u32, u32, u64); 3] = [
     (TAPS, 0x600, 0x59bb_9c54_9be5_6711),
 ];
 
-const ROUTINES: [Entry; 177] = [
+const ROUTINES: [Entry; 198] = [
     Entry { pc: 0x894f_5720, code: &[(0x894f_5720, 0x138, 0x3190_6dcb_1686_f5aa)] },
     Entry {
         pc: 0x8950_7520,
@@ -531,6 +531,27 @@ const ROUTINES: [Entry; 177] = [
     Entry { pc: 0x893e_f7ea, code: &[(0x893e_f7ea, 0x86, 0x9c4c_8ecd_a61b_b24e), (0x893e_f8bc, 0x8, 0x559d_977c_19b4_0bd1), (0x893e_f8d0, 0x10e, 0xc119_661f_358c_34ea), (0x893e_fb70, 0x30, 0x22c2_bb94_c8b2_1322)] },
     Entry { pc: 0x893f_2a40, code: &[(0x893f_2a40, 0x9a, 0xea87_8a9d_dd63_6391), (0x893f_2cbc, 0x8, 0xb440_9480_a4f7_533f), (0x893e_fa00, 0x10, 0xdf52_5118_76df_2f86), (0x893e_fba0, 0x4, 0xab20_e075_d9b4_0253)] },
     Entry { pc: 0x8937_1d50, code: &[(0x8937_1d50, 0xb4, 0x1902_94ff_8134_25d0), (0x8937_1e70, 0xc, 0x65bc_0203_df42_90f8)] },
+    Entry { pc: 0x893e_fd20, code: &[(0x893e_fd20, 0x82, 0x7fdf_5734_ba78_4f1d)] },
+    Entry { pc: 0x893e_fdb0, code: &[(0x893e_fdb0, 0x82, 0x9589_0b02_6070_08d5)] },
+    Entry { pc: 0x893e_ff90, code: &[(0x893e_ff90, 0xea, 0xa47c_e3e1_8eef_b701)] },
+    Entry { pc: 0x893f_0080, code: &[(0x893f_0080, 0xd6, 0x802c_7c9c_4619_5ce0)] },
+    Entry { pc: 0x893f_0160, code: &[(0x893f_0160, 0xd6, 0xbedc_536d_1390_ba28)] },
+    Entry { pc: 0x893e_fe40, code: &[(0x893e_fe40, 0x9e, 0x816f_e8da_3eb5_a5ee)] },
+    Entry { pc: 0x893e_fef0, code: &[(0x893e_fef0, 0x98, 0xb5fe_166a_6460_3bc0)] },
+    Entry { pc: 0x893f_0240, code: &[(0x893f_0240, 0x10a, 0x4663_1700_fc6d_107b)] },
+    Entry { pc: 0x893f_0350, code: &[(0x893f_0350, 0xfe, 0xa073_e941_f720_ab73)] },
+    Entry { pc: 0x893e_da06, code: &[(0x893e_da06, 0x28, 0x5dd1_7fc8_f456_bc22)] },
+    Entry { pc: 0x893e_dc1c, code: &[(0x893e_dc1c, 0x28, 0x6de9_296c_ec19_df02)] },
+    Entry { pc: 0x893e_dd34, code: &[(0x893e_dd34, 0x9a, 0xd1e6_7f6d_ed9d_ac69), (0x893e_de34, 0x1c, 0x18e2_f391_7ea9_31a7)] },
+    Entry { pc: 0x8939_6200, code: &[(0x8939_6200, 0x6c, 0x146b_6961_a5ab_4a41), (0x8939_643c, 0x8, 0x712a_23b1_9a8c_d332)] },
+    Entry { pc: 0x8939_6300, code: &[(0x8939_6300, 0xe4, 0x4f51_c2ba_0685_7cff), (0x8939_6440, 0x4, 0xb636_01ad_cb33_4c52), (0x8939_644c, 0x10, 0x0459_8e40_7058_3214)] },
+    Entry { pc: 0x8939_6194, code: &[(0x8939_6194, 0x3e, 0x2d1d_4d2e_331d_a432)] },
+    Entry { pc: 0x893b_186e, code: &[(0x893b_186e, 0x2c, 0x2dd0_d343_7e32_4449)] },
+    Entry { pc: 0x893b_1b7c, code: &[(0x893b_1b7c, 0x3a, 0x9c5f_d0bc_1bce_9fe6)] },
+    Entry { pc: 0x893b_1b10, code: &[(0x893b_1b10, 0x2a, 0x3dd1_f4da_d662_735a)] },
+    Entry { pc: 0x893e_d0f2, code: &[(0x893e_d0f2, 0x14c, 0x3d66_feff_6bd3_1649)] },
+    Entry { pc: 0x893e_e2e4, code: &[(0x893e_e2e4, 0x40, 0x8298_657d_a588_1c7d)] },
+    Entry { pc: 0x893f_1fbc, code: &[(0x893f_1fbc, 0x166, 0x5cfb_5db2_a8ba_addd), (0x893e_ddf0, 0xa, 0x6072_a544_d583_63f2), (0x893f_21d8, 0x4, 0xe3bf_1237_42f2_fca3), (0x893e_de40, 0x4, 0x1192_7d17_07c4_d5c0)] },
     Entry { pc: 0x894d_fac0, code: &[(0x894d_fac0, 0x4c, 0x79df_5e92_25af_f311), (0x894d_fe10, 0x80, 0xdf59_0679_f77e_8706)] },
     Entry { pc: 0x894e_6330, code: &[(0x894e_6330, 0x80, 0xfd4c_7b7a_f881_33fd), (0x894d_fe10, 0x80, 0xdf59_0679_f77e_8706)] },
     Entry { pc: 0x894e_0670, code: &[(0x894e_0670, 0x60, 0x6862_d938_2763_cd3b), (0x894d_fe10, 0x80, 0xdf59_0679_f77e_8706)] },
@@ -548,10 +569,10 @@ const ROUTINES: [Entry; 177] = [
 ];
 
 /// The places in [`ROUTINES`] of the starts of [`unpack`]'s sections and of where they return to.
-const SECTION_STARTS: usize = 163;
-const SECTION_ENDS: usize = 169;
-const TONE_START: usize = 175;
-const TONE_STOP: usize = 176;
+const SECTION_STARTS: usize = 184;
+const SECTION_ENDS: usize = 190;
+const TONE_START: usize = 196;
+const TONE_STOP: usize = 197;
 
 /// The clock moves on by this share of the steps.
 const COST: u64 = 4;
@@ -572,7 +593,7 @@ pub(crate) const PCS: [u32; ROUTINES.len()] = {
 
 /// Which of [`SLOTS`] is for `pc`. The factor is one that gives each of [`PCS`] its own.
 const fn slot(pc: u32) -> usize {
-    (pc.wrapping_mul(0x3961_2331) >> 22) as usize
+    (pc.wrapping_mul(0x5ee7_a0a3) >> 22) as usize
 }
 
 /// The numbers of the routines by [`slot`]; 255 for none.
@@ -794,6 +815,27 @@ fn work(i: usize, cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
         160 => vc2::loud_bands(cpu, ram),
         161 => vc2::sound_frame(cpu, ram),
         162 => hold_drawing(cpu, ram),
+        163 => vc2::halve::<1, 16, false>(cpu, ram),
+        164 => vc2::halve::<1, 8, false>(cpu, ram),
+        165 => vc2::halve::<2, 16, true>(cpu, ram),
+        166 => vc2::halve::<2, 16, false>(cpu, ram),
+        167 => vc2::halve::<2, 8, false>(cpu, ram),
+        168 => vc2::double::<1, 16, 8>(cpu, ram),
+        169 => vc2::double::<1, 8, 7>(cpu, ram),
+        170 => vc2::double::<2, 16, 8>(cpu, ram),
+        171 => vc2::double::<2, 8, 7>(cpu, ram),
+        172 => vc2::loudness_of_sound(cpu, ram),
+        173 => vc2::loudness_of_voice(cpu, ram),
+        174 => vc2::loudest(cpu, ram),
+        175 => vc2::whole(cpu, ram),
+        176 => vc2::hand_over(cpu, ram),
+        177 => vc2::take_over(cpu, ram),
+        178 => vc2::inputs(cpu, ram),
+        179 => vc2::levels(cpu, ram),
+        180 => vc2::numbers_only(cpu, ram),
+        181 => vc2::height(cpu, ram),
+        182 => vc2::follow(cpu, ram),
+        183 => vc2::share(cpu, ram),
         _ => None,
     }
 }
