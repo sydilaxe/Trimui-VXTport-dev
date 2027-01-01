@@ -44,8 +44,8 @@ modulation, aftertouch, program changes and MIDI clock go to the synth too.
 
 ## The menu
 
-- **Import samples**: WAV and AIFF files from any folder: one, the marked ones or all. Mono ones leave more voices: a
-  stereo sample plays through OS code that is still emulated.
+- **Import samples**: WAV and AIFF files from any folder: one, the marked ones or all. Stereo ones
+  cost more than mono ones, as each voice then plays two channels.
 - **Load a project**: a V-Synth project, the whole `Name.prj` folder with `Patch` and `Wave` in it. Copy it into
   `MUOS/application/VXTBrick/projects/`, or pick it from any other folder. It replaces all patches and samples in memory.
   Use the app's menu for this (tap MENU): the synth's own DISK screens see its inner disk and the CompactFlash image,
