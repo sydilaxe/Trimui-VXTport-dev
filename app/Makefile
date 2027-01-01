@@ -20,7 +20,7 @@ TARGET   := $(if $(CARGO_TARGET_DIR),$(CARGO_TARGET_DIR),../target)
 SDL_INC  := third_party/SDL2-2.30.9-headers
 BRICKIO  := $(addprefix lib/brickio/,usbaudio.c aring.c duplex.c tune.c kdrv.c midi.c perflog.c padnav.c uapanel.c \
               namepop.c gfx.c)
-SRC      := src/main.c src/brick_input.c $(BRICKIO)
+SRC      := src/main.c src/controls.c src/brick_input.c $(BRICKIO)
 HDR      := vxt.h src/brick_input.h $(wildcard lib/brickio/*.h)
 OBJ      := $(patsubst %.c,build/trimui/obj/%.o,$(notdir $(SRC)))
 VPATH    := src lib/brickio

@@ -4,7 +4,7 @@ The [vxt](https://github.com/zerosize-audio/vxt) V-Synth XT emulator as a standa
 on MustardOS. The synth's own screen fills the display and the buttons are its front panel. Sound and MIDI go
 straight to a USB interface through [brickio](lib/brickio), with no host, plugin window or mouse between.
 
-**It runs on a Brick Pro, but not yet fast enough to play**: see [Is it fast enough?](#is-it-fast-enough)
+**It plays on a Brick Pro; the heaviest patches still drop out**: see [Is it fast enough?](#is-it-fast-enough)
 
 ## Install
 
@@ -31,7 +31,8 @@ straight to a USB interface through [brickio](lib/brickio), with no host, plugin
 | MENU | tap: the app's menu; hold: audio settings | the same |
 
 As *knobs* the right stick picks one of the eight by the red number on the screen (left/right) and turns it (up/down).
-They work on the main page, too. The first turn of a knob may jump: the synth does not say where its value was.
+They work on the main page, too. The first turn of a knob may jump: the synth does not say where its value was. Click the
+stick (R3) to give the chosen knob to a MIDI controller instead, see *MIDI*.
 
 The line at the bottom shows the last message, the main engine thread's load in percent of real time, and how many
 times the sound was late.
@@ -41,6 +42,14 @@ times the sound was late.
 Plug in a USB MIDI keyboard or interface, before or after starting the app: it plays at once. Set the keyboard to **MIDI
 channel 1**, which the synth's main part listens to. A keyboard and an audio interface together need a USB hub. Pitch bend,
 modulation, aftertouch, program changes and MIDI clock go to the synth too.
+
+**MIDI controllers as the eight knobs**: choose *Learn MIDI knobs* in the menu and move one control after the other; A
+leaves a knob as it is, X clears it, B ends. From then on they are the eight knobs under the XT's screen: each turns what
+the page shows with its red number, on the main page and on every edit page. A learned controller, on any channel, no
+longer goes to the patch as MIDI. The others do, for the patch's own matrix.
+
+A knob, wheel or pad sends its first value at once, then at most one every 10 ms and always the last one. The synth works
+out all its envelopes again for each value, and some controllers send hundreds a second.
 
 ## The menu
 
@@ -73,8 +82,8 @@ Play, and look at the numbers at the bottom right: the percent must stay below 1
 *Engine threads* in the menu sets how the engine shares its work between the cores; the engine restarts when you
 leave the menu. *Two* gives the effects a thread of their own.
 *Speed test* writes `speed.txt` in the app's folder. `log.txt` there has the details of the last run, `sysinfo.txt` the state of the
-system. On the first Brick Pro tried, the speed test needed 53 % of real time in silence, 78 % for
-four notes of the first patch and 142 % for four of the third: heavy patches still drop.
+system. On the first Brick Pro tried, 1.1.8 needed 17 % of real time in silence, 29 % for four
+notes of the first patch and 69 % for four of the third, one of the heaviest.
 
 Since 1.1.0 the busiest parts of the voices, VariPhrase among them, no longer run as emulated code of the synth's
 processor, but do the same in the Brick's own. They were checked number for number against the OS's code, and step in
@@ -85,7 +94,7 @@ most of the COSM filters and effects, the mix of the voices, and the drawing of 
 oscillators are still emulated.
 
 A knob costs more than a note: for each of its steps the OS unpacks the whole patch and draws its whole screen again. The
-app sends 30 of them a second for each knob at most, and always the last one.
+app unpacks only what changed, draws ten times a second while a knob turns, and goes to a new value in small steps.
 `log.txt` has a line `SYNTH` every five seconds: the engine's own load and drops.
 
 ## Build
