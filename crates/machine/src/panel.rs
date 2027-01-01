@@ -72,8 +72,10 @@ pub const STATUS_SWITCH_RELEASE: u8 = 0x90;
 /// step in `hi << 4 | lo`: `01` is one step up, `0F 0F` (0xFF) one step down. Measured on PATCH PLAY:
 /// 001 `+1 +2 +3` gives 007, and `+5 -1 -1` gives 004. The byte b1 has no effect.
 pub const STATUS_DIAL: u8 = 0x95;
-/// CPU cycles between the detents of one turn: 10 ms at 240 MHz.
-pub const DIAL_STEP_GAP_CYCLES: u64 = 2_400_000;
+/// CPU cycles between two reports of the dial: 30 ms at 240 MHz. If a patch is chosen while the one before it is still
+/// loading, 5 to 16 ms after it was chosen, the OS's loading task can stop for good: no patch is then unpacked until a
+/// restart. A hand does not turn that fast.
+pub const DIAL_GAP_CYCLES: u64 = 7_200_000;
 /// Host-bound status byte of an edit-knob report. The packet is `C0 k lo hi`: `k` is the knob number
 /// on the LCD minus one (0..8), `lo` the 7-bit value (0..127) and `hi` bit 0 is bit 7 of the value.
 /// Measured on the PATCH Edit OSC1 Pitch page: knob 1 is Pitch, 2 Fine, 3 Pit LFO Dp, 4 Env Depth,
@@ -260,9 +262,14 @@ pub struct Touch {
     pub release_pending: bool,
 }
 
-/// The least time between two values of one edit knob, 33 ms. The firmware unpacks the whole patch and draws the whole
-/// screen again for each, so a host that sends one at each frame of its own would keep it busy with nothing else.
-pub const KNOB_GAP_CYCLES: u64 = 8_000_000;
+/// The time between two values of one edit knob, 8 ms.
+pub const KNOB_GAP_CYCLES: u64 = 2_000_000;
+/// A knob goes to a new value in so many steps at most. The synth follows each value at once, and a host looks at its
+/// knobs 30 times a second: the values in between make the turn smooth, as the synth's own knobs send them.
+const KNOB_STEPS: u64 = 4;
+
+/// While a knob turns or the pen slides, the OS draws once in this time at most, 100 ms.
+const DRAW_GAP_CYCLES: u64 = 24_000_000;
 
 /// Front-panel MCU state and protocol handling.
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -287,9 +294,18 @@ pub struct Panel {
     /// is taken between inputs. Taps queued back to back empty within a few taps' length of the last input.
     #[serde(skip)]
     switch_queue: VecDeque<(u64, [u8; 4])>,
-    /// When each edit knob's last value went out, or will. Not in a saved state, whose format it would change.
+    /// Each edit knob's last value that went out, and when. Not in a saved state, whose format it would change.
     #[serde(skip)]
-    knob_sent: [Option<u64>; KNOB_COUNT as usize],
+    knob_sent: [Option<(u64, u8)>; KNOB_COUNT as usize],
+    /// When the dial last reported.
+    #[serde(skip)]
+    dial_sent: Option<u64>,
+    /// When a knob or the sliding pen last gave a value. Not in a saved state either.
+    #[serde(skip)]
+    moved: Option<u64>,
+    /// When the OS last drew.
+    #[serde(skip)]
+    drawn: u64,
 }
 
 impl Default for Panel {
@@ -316,6 +332,9 @@ impl Panel {
             touch: Touch::default(),
             switch_queue: VecDeque::new(),
             knob_sent: [None; KNOB_COUNT as usize],
+            dial_sent: None,
+            moved: None,
+            drawn: 0,
         }
     }
 
@@ -360,7 +379,10 @@ impl Panel {
             let (raw_x, raw_y) = raw_for_pixel(x, y);
             if !self.touch.down {
                 self.touch.down = true;
+                self.settle(now);
                 self.touch.next_due = now;
+            } else if (raw_x, raw_y) != (self.touch.raw_x, self.touch.raw_y) {
+                self.moved = Some(now);
             }
             self.touch.raw_x = raw_x;
             self.touch.raw_y = raw_y;
@@ -393,12 +415,14 @@ impl Panel {
     /// Queue a switch change due at `now`. The packet goes out with the next panel report at or
     /// after `now`. Changes keep their due order, and equal due cycles keep their call order.
     pub fn set_switch(&mut self, now: u64, switch: Switch, down: bool) {
+        self.settle(now);
         self.queue(now, switch.packet(down));
     }
 
     /// Queue a tap: the press, then the release [`SWITCH_TAP_CYCLES`] later. A tap of a switch that
     /// already has packets queued starts after the last of them plus [`SWITCH_GAP_CYCLES`].
     pub fn tap_switch(&mut self, now: u64, switch: Switch) {
+        self.settle(now);
         let key = switch.packet(false);
         let last = self
             .switch_queue
@@ -407,35 +431,70 @@ impl Panel {
             .map(|&(due, _)| due)
             .max();
         let press = last.map_or(now, |due| now.max(due + SWITCH_GAP_CYCLES));
-        self.set_switch(press, switch, true);
-        self.set_switch(press + SWITCH_TAP_CYCLES, switch, false);
+        self.queue(press, switch.packet(true));
+        self.queue(press + SWITCH_TAP_CYCLES, switch.packet(false));
     }
 
-    /// Turn the value dial by `steps` detents at `now`: one `95` packet per detent (`+1` or `-1`),
-    /// [`DIAL_STEP_GAP_CYCLES`] apart. Zero steps queue nothing.
+    /// Turn the value dial by `steps` detents at `now`, in one report. It waits until [`DIAL_GAP_CYCLES`] after the last
+    /// one, and what is turned meanwhile is added to it. Zero steps queue nothing.
     pub fn turn_dial(&mut self, now: u64, steps: i8) {
-        let step = if steps < 0 { -1 } else { 1 };
-        for i in 0..steps.unsigned_abs() {
-            self.queue(now + u64::from(i) * DIAL_STEP_GAP_CYCLES, dial_packet(step));
-        }
-    }
-
-    /// Set edit knob `knob` (0..[`KNOB_COUNT`], the LCD number minus one) to `value` at `now`, or
-    /// [`KNOB_GAP_CYCLES`] after its last value. A value that still waits is replaced, so the last one always
-    /// arrives. A value above 127 is clamped to 127. A knob at or above [`KNOB_COUNT`] queues nothing.
-    pub fn set_knob(&mut self, now: u64, knob: u8, value: u8) {
-        let Some(sent) = self.knob_sent.get_mut(usize::from(knob)) else {
-            return;
-        };
-        let packet = knob_packet(knob, value.min(127));
-        if let Some((_, p)) = self.switch_queue.iter_mut().find(|(_, p)| p[..2] == packet[..2]) {
-            *p = packet;
+        self.settle(now);
+        let waiting = self.switch_queue.iter().position(|(_, p)| p[0] == STATUS_DIAL);
+        let waiting = waiting.and_then(|i| self.switch_queue.remove(i)).map_or(0, |(_, p)| (p[3] << 4 | p[2]) as i8);
+        let steps = steps.saturating_add(waiting);
+        if steps == 0 {
             return;
         }
         // A time after `now` is from before a restored state.
-        let due = sent.filter(|t| *t <= now).map_or(now, |t| now.max(t + KNOB_GAP_CYCLES));
-        *sent = Some(due);
-        self.queue(due, packet);
+        let due = self.dial_sent.filter(|t| *t <= now).map_or(now, |t| now.max(t + DIAL_GAP_CYCLES));
+        self.queue(due, dial_packet(steps));
+    }
+
+    /// Turn edit knob `knob` (0..[`KNOB_COUNT`], the LCD number minus one) to `value` from `now` on, in [`KNOB_STEPS`]
+    /// from its last value, if that is known. What it still had to go is forgotten. A value above 127 is clamped to
+    /// 127. A knob at or above [`KNOB_COUNT`] queues nothing.
+    pub fn set_knob(&mut self, now: u64, knob: u8, value: u8) {
+        let Some(&sent) = self.knob_sent.get(usize::from(knob)) else {
+            return;
+        };
+        self.moved = Some(now);
+        let value = value.min(127);
+        self.switch_queue.retain(|(_, p)| p[..2] != [STATUS_KNOB, knob]);
+        // A time after `now` is from before a restored state.
+        let Some((at, from)) = sent.filter(|(t, _)| *t <= now) else {
+            self.queue(now, knob_packet(knob, value));
+            return;
+        };
+        let (start, from, way) = (now.max(at + KNOB_GAP_CYCLES), i64::from(from), i64::from(value) - i64::from(from));
+        let steps = way.unsigned_abs().clamp(1, KNOB_STEPS);
+        for i in 1..=steps {
+            let value = from + way * i as i64 / steps as i64;
+            self.queue(start + (i - 1) * KNOB_GAP_CYCLES, knob_packet(knob, value as u8));
+        }
+    }
+
+    /// Before a switch, the dial or the pen: the page may change, so the knobs go where they were going at once.
+    fn settle(&mut self, now: u64) {
+        self.moved = None;
+        for knob in 0..KNOB_COUNT {
+            let goal = self.switch_queue.iter().rfind(|(_, p)| p[..2] == [STATUS_KNOB, knob]).map(|&(_, p)| p);
+            if let Some(packet) = goal {
+                self.switch_queue.retain(|(_, p)| p[..2] != [STATUS_KNOB, knob]);
+                self.queue(now, packet);
+            }
+        }
+    }
+
+    /// Whether the OS is to leave out drawing at `now`: while values follow each other it draws less often, but the
+    /// first one at once, and what it left out soon after the last. It draws much of the page again for each value,
+    /// about ten million instructions of a host's, and the sound would wait for it.
+    pub(crate) fn holds_drawing(&mut self, now: u64) -> bool {
+        let within = |t: u64| t.abs_diff(now) < DRAW_GAP_CYCLES;
+        let holds = self.moved.is_some_and(within) && within(self.drawn);
+        if !holds {
+            self.drawn = now;
+        }
+        holds
     }
 
     /// Insert a packet in the switch queue, due at `due`, after the packets already due by then.
@@ -458,6 +517,14 @@ impl Panel {
                 break;
             }
             self.switch_queue.pop_front();
+            if let [STATUS_KNOB, knob, low, high] = packet
+                && let Some(sent) = self.knob_sent.get_mut(usize::from(knob))
+            {
+                *sent = Some((now, low | high << 7));
+            }
+            if packet[0] == STATUS_DIAL {
+                self.dial_sent = Some(now);
+            }
             out.extend(packet);
         }
         out
@@ -486,8 +553,7 @@ impl Panel {
     }
 }
 
-/// `95 00 lo hi` for one value-dial step of `step` (`+1` or `-1`, as an 8-bit two's complement
-/// value in `hi << 4 | lo`).
+/// `95 00 lo hi` for a turn of the value dial by `step` detents (8-bit two's complement in `hi << 4 | lo`).
 #[must_use]
 pub fn dial_packet(step: i8) -> [u8; 4] {
     let v = step as u8;
@@ -787,24 +853,48 @@ mod tests {
     }
 
     #[test]
-    fn turn_dial_queues_one_packet_per_detent_spaced_apart() {
+    fn the_dial_reports_a_turn_at_once_and_the_next_one_later() {
         let mut p = Panel::new();
-        p.turn_dial(1000, 3);
-        assert_eq!(p.next_switch_due(), Some(1000));
-        assert_eq!(p.switch_reports(1000), dial_packet(1).to_vec());
-        assert!(p.switch_reports(1000 + DIAL_STEP_GAP_CYCLES - 1).is_empty());
-        let rest = p.switch_reports(u64::MAX);
-        assert_eq!(rest, [dial_packet(1), dial_packet(1)].concat());
+        p.turn_dial(1000, 0);
         assert_eq!(p.next_switch_due(), None);
+        p.turn_dial(1000, 3);
+        assert_eq!(p.switch_reports(1000), dial_packet(3).to_vec());
+        // Turned on while the OS may still load a patch: one report for all of it.
+        p.turn_dial(2000, -1);
+        p.turn_dial(3000, -1);
+        assert_eq!(p.next_switch_due(), Some(1000 + DIAL_GAP_CYCLES));
+        assert_eq!(p.switch_reports(1000 + DIAL_GAP_CYCLES), dial_packet(-2).to_vec());
+        p.turn_dial(1001 + DIAL_GAP_CYCLES, 1);
+        // There and back again is nothing.
+        p.turn_dial(3000 + DIAL_GAP_CYCLES, -1);
+        assert_eq!(p.next_switch_due(), None);
+        // The clock is behind after a state is restored.
+        p.turn_dial(5, 1);
+        assert_eq!(p.next_switch_due(), Some(5));
     }
 
     #[test]
-    fn turn_dial_turns_down_with_negative_steps_and_ignores_zero() {
+    fn a_turning_knob_is_drawn_at_once_then_less_often_and_at_last() {
         let mut p = Panel::new();
-        p.turn_dial(0, 0);
-        assert_eq!(p.next_switch_due(), None);
-        p.turn_dial(0, -2);
-        assert_eq!(p.switch_reports(u64::MAX), [dial_packet(-1), dial_packet(-1)].concat());
+        let start = 1 << 40;
+        assert!(!p.holds_drawing(start - DRAW_GAP_CYCLES) && !p.holds_drawing(start - DRAW_GAP_CYCLES + 1), "nothing moves");
+        // Eleven values in a third of a second, and the OS looks after each.
+        let drawn: Vec<_> = (1..12u8)
+            .map(|i| {
+                let now = start + u64::from(i) * DRAW_GAP_CYCLES / 3;
+                p.set_knob(now, 0, i);
+                !p.holds_drawing(now + 1000)
+            })
+            .collect();
+        assert_eq!(drawn, [true, false, false, true, false, false, true, false, false, true, false]);
+        // It stopped: what was left out is drawn.
+        let end = start + 11 * DRAW_GAP_CYCLES / 3;
+        assert!(p.holds_drawing(end + 2000) && !p.holds_drawing(end + DRAW_GAP_CYCLES));
+        // A switch never waits for a knob.
+        p.set_knob(end + DRAW_GAP_CYCLES, 0, 9);
+        assert!(p.holds_drawing(end + DRAW_GAP_CYCLES + 1));
+        p.tap_switch(end + DRAW_GAP_CYCLES + 2, Switch::Enter);
+        assert!(!p.holds_drawing(end + DRAW_GAP_CYCLES + 3));
     }
 
     #[test]
@@ -823,33 +913,46 @@ mod tests {
     }
 
     #[test]
-    fn set_knob_queues_one_packet_and_rejects_unknown_knobs() {
+    fn set_knob_queues_packets_and_rejects_unknown_knobs() {
         let mut p = Panel::new();
         p.set_knob(500, 2, 64);
         assert_eq!(p.next_switch_due(), Some(500));
         assert_eq!(p.switch_reports(500), knob_packet(2, 64).to_vec());
         p.set_knob(600 + KNOB_GAP_CYCLES, 2, 200);
-        assert_eq!(p.switch_reports(600 + KNOB_GAP_CYCLES), knob_packet(2, 127).to_vec());
+        assert!(p.switch_reports(600 + 9 * KNOB_GAP_CYCLES).ends_with(&knob_packet(2, 127)));
         p.set_knob(700, KNOB_COUNT, 1);
         assert_eq!(p.next_switch_due(), None);
     }
 
     #[test]
-    fn a_knob_that_turns_fast_sends_its_last_value() {
+    fn a_knob_goes_to_a_new_value_in_small_steps() {
+        let sent = |p: &mut Panel, until: u64| {
+            p.switch_reports(until).chunks(4).filter(|c| c[0] == STATUS_KNOB).map(|c| (c[1], c[2])).collect::<Vec<_>>()
+        };
+        let gap = KNOB_GAP_CYCLES;
         let mut p = Panel::new();
         p.set_knob(500, 2, 10);
-        assert_eq!(p.switch_reports(500), knob_packet(2, 10).to_vec());
-        for value in 11..20 {
-            p.set_knob(500 + u64::from(value), 2, value);
-        }
-        p.set_knob(600, 3, 1);
-        assert_eq!(p.switch_reports(600), knob_packet(3, 1).to_vec());
-        assert_eq!(p.next_switch_due(), Some(500 + KNOB_GAP_CYCLES));
-        assert_eq!(p.switch_reports(500 + KNOB_GAP_CYCLES), knob_packet(2, 19).to_vec());
+        assert_eq!(sent(&mut p, 500), [(2, 10)], "its place was not known");
+        p.set_knob(600, 2, 20);
+        assert_eq!(p.next_switch_due(), Some(500 + gap));
+        assert_eq!(sent(&mut p, 500 + gap), [(2, 12)]);
+        assert_eq!(sent(&mut p, 500 + 2 * gap), [(2, 15)]);
+        // Another goal on the way, and another knob.
+        p.set_knob(501 + 2 * gap, 2, 13);
+        p.set_knob(501 + 2 * gap, 3, 1);
+        assert_eq!(sent(&mut p, 501 + 2 * gap), [(3, 1)]);
+        assert_eq!(sent(&mut p, 501 + 9 * gap), [(2, 14), (2, 13)]);
         assert_eq!(p.next_switch_due(), None);
+        // A switch may change the page: the knob is there before it.
+        let now = 1000 + 20 * gap;
+        p.set_knob(now, 2, 100);
+        assert_eq!(sent(&mut p, now), [(2, 34)]);
+        p.tap_switch(now + 1, Switch::Enter);
+        let out = p.switch_reports(now + 1);
+        assert_eq!(out, [knob_packet(2, 100), Switch::Enter.packet(true)].concat());
         // The clock is behind after a state is restored.
         p.set_knob(5, 2, 7);
-        assert_eq!(p.switch_reports(5), knob_packet(2, 7).to_vec());
+        assert_eq!(sent(&mut p, 5), [(2, 7)]);
     }
 
     #[test]
@@ -859,7 +962,7 @@ mod tests {
         p.turn_dial(0, 2);
         p.tap_switch(0, Switch::Inc);
         let out = p.switch_reports(0);
-        assert_eq!(out, [dial_packet(1), Switch::Inc.packet(true)].concat());
+        assert_eq!(out, [dial_packet(2), Switch::Inc.packet(true)].concat());
     }
 
     #[test]

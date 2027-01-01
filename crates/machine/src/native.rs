@@ -19,6 +19,7 @@ use crate::board::Board;
 
 mod grains;
 mod stereo;
+mod unpack;
 mod vc2;
 
 /// RAM as a routine sees it: physical addresses, and `None` outside.
@@ -41,6 +42,10 @@ pub(crate) trait Ram {
         false
     }
     fn show(&mut self, _at: u32, _bytes: &[u8]) {}
+    /// Whether the OS is to leave its picture as it is for now, see [`crate::panel::Panel::holds_drawing`].
+    fn holds_drawing(&mut self) -> bool {
+        false
+    }
     /// Up to 64 of them.
     #[inline(always)]
     fn store_floats(&mut self, at: u32, floats: &[f32]) {
@@ -81,6 +86,10 @@ impl Ram for Board {
         if let Some(i) = self.picture_index(at & PHYS, bytes.len()) {
             self.video.write_some(i, bytes);
         }
+    }
+    fn holds_drawing(&mut self) -> bool {
+        // The next frame's time is the present, to a few microseconds.
+        self.dsp_enabled && self.panel.holds_drawing(self.frames_due())
     }
     #[inline(always)]
     fn store_floats(&mut self, at: u32, floats: &[f32]) {
@@ -131,7 +140,7 @@ const BANDS: [(u32, u32, u64); 3] = [
     (TAPS, 0x600, 0x59bb_9c54_9be5_6711),
 ];
 
-const ROUTINES: [Entry; 162] = [
+const ROUTINES: [Entry; 177] = [
     Entry { pc: 0x894f_5720, code: &[(0x894f_5720, 0x138, 0x3190_6dcb_1686_f5aa)] },
     Entry {
         pc: 0x8950_7520,
@@ -521,7 +530,28 @@ const ROUTINES: [Entry; 162] = [
     Entry { pc: 0x893f_212a, code: &[(0x893f_212a, 0x2e, 0x5b13_6d3e_ff21_cd38)] },
     Entry { pc: 0x893e_f7ea, code: &[(0x893e_f7ea, 0x86, 0x9c4c_8ecd_a61b_b24e), (0x893e_f8bc, 0x8, 0x559d_977c_19b4_0bd1), (0x893e_f8d0, 0x10e, 0xc119_661f_358c_34ea), (0x893e_fb70, 0x30, 0x22c2_bb94_c8b2_1322)] },
     Entry { pc: 0x893f_2a40, code: &[(0x893f_2a40, 0x9a, 0xea87_8a9d_dd63_6391), (0x893f_2cbc, 0x8, 0xb440_9480_a4f7_533f), (0x893e_fa00, 0x10, 0xdf52_5118_76df_2f86), (0x893e_fba0, 0x4, 0xab20_e075_d9b4_0253)] },
+    Entry { pc: 0x8937_1d50, code: &[(0x8937_1d50, 0xb4, 0x1902_94ff_8134_25d0), (0x8937_1e70, 0xc, 0x65bc_0203_df42_90f8)] },
+    Entry { pc: 0x894d_fac0, code: &[(0x894d_fac0, 0x4c, 0x79df_5e92_25af_f311), (0x894d_fe10, 0x80, 0xdf59_0679_f77e_8706)] },
+    Entry { pc: 0x894e_6330, code: &[(0x894e_6330, 0x80, 0xfd4c_7b7a_f881_33fd), (0x894d_fe10, 0x80, 0xdf59_0679_f77e_8706)] },
+    Entry { pc: 0x894e_0670, code: &[(0x894e_0670, 0x60, 0x6862_d938_2763_cd3b), (0x894d_fe10, 0x80, 0xdf59_0679_f77e_8706)] },
+    Entry { pc: 0x894e_b360, code: &[(0x894e_b360, 0x40, 0x4a1d_b8fb_0f35_98b0), (0x894d_fe10, 0x80, 0xdf59_0679_f77e_8706)] },
+    Entry { pc: 0x894d_ea60, code: &[(0x894d_ea60, 0x40, 0xc566_2e30_6599_fdbf), (0x894d_fe10, 0x80, 0xdf59_0679_f77e_8706)] },
+    Entry { pc: 0x894e_0bf0, code: &[(0x894e_0bf0, 0x40, 0xb35d_2266_6f69_4e7e), (0x894d_fe10, 0x80, 0xdf59_0679_f77e_8706)] },
+    Entry { pc: 0x894d_fe5a, code: &[(0x894d_fe10, 0x80, 0xdf59_0679_f77e_8706)] },
+    Entry { pc: 0x894d_fe42, code: &[(0x894d_fe10, 0x80, 0xdf59_0679_f77e_8706)] },
+    Entry { pc: 0x894d_fe66, code: &[(0x894d_fe10, 0x80, 0xdf59_0679_f77e_8706)] },
+    Entry { pc: 0x894d_fe7e, code: &[(0x894d_fe10, 0x80, 0xdf59_0679_f77e_8706)] },
+    Entry { pc: 0x894d_fe72, code: &[(0x894d_fe10, 0x80, 0xdf59_0679_f77e_8706)] },
+    Entry { pc: 0x894d_fe4e, code: &[(0x894d_fe10, 0x80, 0xdf59_0679_f77e_8706)] },
+    Entry { pc: 0x894e_643a, code: &[(0x894e_6430, 0x78, 0xef5d_106b_1747_322b)] },
+    Entry { pc: 0x894e_6478, code: &[(0x894e_6430, 0x78, 0xef5d_106b_1747_322b)] },
 ];
+
+/// The places in [`ROUTINES`] of the starts of [`unpack`]'s sections and of where they return to.
+const SECTION_STARTS: usize = 163;
+const SECTION_ENDS: usize = 169;
+const TONE_START: usize = 175;
+const TONE_STOP: usize = 176;
 
 /// The clock moves on by this share of the steps.
 const COST: u64 = 4;
@@ -542,7 +572,7 @@ pub(crate) const PCS: [u32; ROUTINES.len()] = {
 
 /// Which of [`SLOTS`] is for `pc`. The factor is one that gives each of [`PCS`] its own.
 const fn slot(pc: u32) -> usize {
-    (pc.wrapping_mul(0x0960_5741) >> 22) as usize
+    (pc.wrapping_mul(0x3961_2331) >> 22) as usize
 }
 
 /// The numbers of the routines by [`slot`]; 255 for none.
@@ -558,8 +588,8 @@ static SLOTS: [u8; 1024] = {
 };
 
 /// Which routines may be used: those whose code is in memory.
-#[derive(Clone, Copy, Default, Debug)]
-pub(crate) struct Known(Option<[bool; ROUTINES.len()]>);
+#[derive(Clone, Default, Debug)]
+pub(crate) struct Known(Option<[bool; ROUTINES.len()]>, unpack::Unpacked);
 
 impl Known {
     /// Code changed: look again.
@@ -584,7 +614,13 @@ impl Known {
             return None;
         }
         let _flush = sh4_jit::HwDnGuard::enter(true);
-        let done = work(i, cpu, ram)?;
+        let done = match i {
+            SECTION_STARTS..SECTION_ENDS => self.1.start(i - SECTION_STARTS, cpu, ram),
+            SECTION_ENDS..TONE_START => self.1.end(i - SECTION_ENDS, cpu, ram),
+            TONE_START => self.1.tone_start(cpu, ram),
+            TONE_STOP => self.1.tone_end(cpu, ram),
+            _ => work(i, cpu, ram),
+        }?;
         cpu.pc = done.pc;
         cpu.retired += done.steps;
         Some((done.steps / COST).clamp(1, LONGEST))
@@ -757,8 +793,19 @@ fn work(i: usize, cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
         159 => vc2::spoken(cpu, ram),
         160 => vc2::loud_bands(cpu, ram),
         161 => vc2::sound_frame(cpu, ram),
+        162 => hold_drawing(cpu, ram),
         _ => None,
     }
+}
+
+/// What of the screen the OS has still to draw, as bits.
+const TO_DRAW: u32 = 0x8985_b448;
+
+/// The OS notes what is to be drawn and looks at that every 35 ms or sooner; here it would draw all of it, which takes longer
+/// than the sound of that time. Left out now, it stays noted for the next time. Another page (bit 15) never waits.
+fn hold_drawing(cpu: &mut Cpu, ram: &mut impl Ram) -> Option<Done> {
+    let what = u32::from_le_bytes(ram.load(TO_DRAW)?);
+    (what & 0x8000 == 0 && ram.holds_drawing()).then(|| Done { pc: cpu.pr, steps: 8 })
 }
 
 fn is_code(entry: &Entry, ram: &mut impl Ram) -> bool {

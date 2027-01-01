@@ -34,6 +34,7 @@
 #include "brick_input.h"
 #include "gfx.h"
 #include "midi.h"
+#include "controls.h"
 #include "namepop.h"
 #include "padnav.h"
 #include "perflog.h"
@@ -124,6 +125,14 @@ static void settings_load(void)
         if (!strcmp(line, "cards") && *v) snprintf(set.cards, sizeof set.cards, "%s", v);
         if (!strcmp(line, "projects") && *v) snprintf(set.projects, sizeof set.projects, "%s", v);
         if (!strcmp(line, "card")) snprintf(set.card, sizeof set.card, "%s", v);
+        if (!strcmp(line, "knobs")) /* each knob's "channel:controller", or "-" */
+            for (int k = 0, ch, cc, n; k < KNOBS; k++, v += n) {
+                n = 0;
+                if (sscanf(v, " %d:%d%n", &ch, &cc, &n) == 2 && ch >= 1 && ch <= 16 && cc >= 0 && cc < 128)
+                    ctl_set_knob(k, (ch - 1) << 8 | cc);
+                else if (sscanf(v, " -%n", &n), !n)
+                    break;
+            }
     }
     if (f)
         fclose(f);
@@ -145,6 +154,13 @@ static void settings_save(void)
         fprintf(f, "gain=auto\n");
     else
         fprintf(f, "gain=%d\n", set.gain);
+    fprintf(f, "knobs=");
+    for (int k = 0, c; k < KNOBS; k++)
+        if ((c = ctl_knob(k)) >= 0)
+            fprintf(f, " %d:%d", (c >> 8) + 1, c & 127);
+        else
+            fprintf(f, " -");
+    fprintf(f, "\n");
     int bad = ferror(f);
     if (fclose(f) == 0 && !bad)
         rename("settings.part", "settings.txt");
@@ -187,7 +203,7 @@ static void midi_in(Vxt *v, const MidiEv *e, int frame)
     case MIDI_STOP: m[0] = 0xFC, n = 1; break;
     default: return;
     }
-    vxt_midi(v, m, n, frame);
+    ctl_midi(v, m, n, frame, 1);
 }
 
 static atomic_int test_voice; /* for tests: a buzz of 110 Hz as the input, as a voice would be */
@@ -221,10 +237,11 @@ static void process(const float *in, float *out, int frames, int have_input, voi
     if (v) {
         unsigned r = atomic_load_explicit(&uiq_r, memory_order_relaxed);
         for (; r != atomic_load_explicit(&uiq_w, memory_order_acquire); r++)
-            vxt_midi(v, uiq[r % UIQ], 3, 0);
+            ctl_midi(v, uiq[r % UIQ], 3, 0, 0);
         atomic_store_explicit(&uiq_r, r, memory_order_release);
         for (int i = 0; i < n; i++)
             midi_in(v, &ev[i], at[i]);
+        ctl_block(v, frames);
         vxt_audio(v, have_input ? in : NULL, out, frames);
     } else
         memset(out, 0, sizeof(float) * 2 * (size_t)frames);
@@ -407,6 +424,10 @@ static void make_screen(int renderer)
         ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
         if (!ren)
             ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_SOFTWARE);
+        SDL_RendererInfo is;
+        if (ren && SDL_GetRendererInfo(ren, &is) == 0)
+            perf_log("VIDEO", "drawn by %s (%s)%s", is.name, is.flags & SDL_RENDERER_ACCELERATED ? "the GPU" : "the CPU",
+                     is.flags & SDL_RENDERER_PRESENTVSYNC ? ", waits for the screen" : "");
     }
     if (ren) {
         SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
@@ -551,14 +572,14 @@ static int page = PAGE_SYNTH, quit, naming_card, naming_project;
  * when the menu is left (menu_leave) */
 static int want_system, want_sharing;
 
-enum { M_SAMPLES, M_LOAD, M_SAVE, M_CARD, M_NEWCARD, M_EJECT, M_SYSTEM, M_GAIN, M_FILL, M_HELPERS, M_STICK, M_AUDIO, M_SPEED, M_FRESH, M_QUIT, M_COUNT };
+enum { M_SAMPLES, M_LOAD, M_SAVE, M_CARD, M_NEWCARD, M_EJECT, M_SYSTEM, M_GAIN, M_FILL, M_HELPERS, M_STICK, M_LEARN, M_AUDIO, M_SPEED, M_FRESH, M_QUIT, M_COUNT };
 static int menu_sel;
 static Uint32 fresh_asked;
 
 static void menu_row(int i, char *l, char *v, int n)
 {
     static const char *const names[M_COUNT] = {"Import samples ...", "Load a project (.prj) ...", "Save project as ...", "Insert a CompactFlash image ...",
-        "New CompactFlash image ...", "Eject the card", "System", "Input level", "Latency", "Engine threads", "Right stick", "Audio settings ...",
+        "New CompactFlash image ...", "Eject the card", "System", "Input level", "Latency", "Engine threads", "Right stick", "Learn MIDI knobs ...", "Audio settings ...",
         "Speed test (2 minutes)", "Forget the synth's memory", "Quit"};
     snprintf(l, (size_t)n, "%s", names[i]);
     v[0] = 0;
@@ -580,6 +601,12 @@ static void menu_row(int i, char *l, char *v, int n)
         snprintf(v, (size_t)n, "< %s >", sharing_names[want_sharing]);
     if (i == M_STICK)
         snprintf(v, (size_t)n, "< %s >", stick_names[set.pen]);
+    if (i == M_LEARN) {
+        int k = 0;
+        for (int j = 0; j < KNOBS; j++)
+            k += ctl_knob(j) >= 0;
+        snprintf(v, (size_t)n, k ? "%d of 8" : "none", k);
+    }
     if (i == M_EJECT) {
         const char *s = strrchr(set.card, '/');
         snprintf(v, (size_t)n, "%.60s", set.card[0] ? (s ? s + 1 : set.card) : "no card");
@@ -1022,6 +1049,57 @@ static void speed_tick(void)
     say(bad != NULL, bad ? "the speed test failed: see speed.txt" : "done: the results are in speed.txt and profile.txt");
 }
 
+/* ---------------------------------------------------------------- MIDI controllers as the eight knobs */
+/* They are the knobs that the XT has under its screen: what each one does is what the page shows with its number. */
+static int learn_knob = -1, learn_all; /* the one that is being learned */
+
+static void learn_from(int knob, int all)
+{
+    int first = learn_knob < 0;
+    learn_knob = knob < KNOBS ? knob : -1, learn_all = all;
+    ctl_learn(learn_knob, first);
+    if (learn_knob < 0)
+        say(0, "MIDI knobs: done");
+}
+
+static void learn_tick(void)
+{
+    static Uint32 next;
+    Uint32 now = SDL_GetTicks();
+    if (learn_knob >= 0 && ctl_learning() < 0) { /* it moved */
+        int k = learn_knob, c = ctl_knob(k);
+        settings_save();
+        learn_from(learn_all ? k + 1 : KNOBS, learn_all);
+        say(0, "knob %d is now CC %d, channel %d", k + 1, c & 127, (c >> 8) + 1);
+        next = now + 1200;
+    } else if (learn_knob >= 0 && now >= next) {
+        int c = ctl_knob(learn_knob);
+        char is[24] = "";
+        if (c >= 0)
+            snprintf(is, sizeof is, " (now CC %d)", c & 127);
+        say(0, "Knob %d%s: move a control. A next, X clear, B done", learn_knob + 1, is);
+        next = now + 2000;
+    }
+}
+
+static void learn_button(int b)
+{
+    if (b == BI_A || b == BI_RIGHT)
+        learn_from(learn_all ? learn_knob + 1 : KNOBS, learn_all);
+    else if (b == BI_LEFT && learn_all)
+        learn_from(learn_knob ? learn_knob - 1 : 0, 1);
+    else if (b == BI_X)
+        ctl_set_knob(learn_knob, -1), settings_save();
+    else if (b == BI_B)
+        learn_from(KNOBS, 0);
+    else
+        return;
+    if (learn_knob >= 0) {
+        int c = ctl_knob(learn_knob);
+        say(0, c >= 0 ? "Knob %d (CC %d): move a control" : "Knob %d: move a control", learn_knob + 1, c & 127);
+    }
+}
+
 static void menu_button(int b)
 {
     int ready = vxt && state == VXT_READY, i = menu_sel;
@@ -1037,7 +1115,7 @@ static void menu_button(int b)
         menu_leave(); /* first the restart: what else was chosen needs the new engine */
         return;
     }
-    if (!ready && (i <= M_EJECT || i == M_FRESH)) {
+    if (!ready && (i <= M_EJECT || i == M_FRESH || i == M_LEARN)) {
         say(1, "the synth is not running yet");
         return;
     }
@@ -1061,6 +1139,7 @@ static void menu_button(int b)
         if (set.card[0])
             vxt_card_eject(vxt);
         break;
+    case M_LEARN: page = PAGE_SYNTH, learn_from(0, 1); break;
     case M_AUDIO: page = PAGE_SYNTH, uap_open(1); break;
     case M_SPEED: set.sharing = want_sharing, settings_save(), speed_start(); break;
     case M_FRESH:
@@ -1123,10 +1202,10 @@ static void draw_menu(void)
     draw_box("VXT BRICK " VX_VERSION, "A choose  left/right change  B back  hold MENU: audio");
     for (int i = 0; i < M_COUNT; i++) {
         char l[200], v[200];
-        int y = 62 + i * 24;
+        int y = 60 + i * 23;
         menu_row(i, l, v, sizeof l);
         if (i == menu_sel)
-            gfx_fill(38, y - 4, 564, 24, C_SEL);
+            gfx_fill(38, y - 4, 564, 23, C_SEL);
         gfx_text(50, y, l, C_FG, FONT_SMALL);
         text_fit(590 - SDL_min(270, gfx_text_w(v, FONT_SMALL)), y, 270, v, C_ACC, 0);
     }
@@ -1194,6 +1273,7 @@ static int switch_of(int b)
     }
 }
 
+static int stick_knob; /* the one of the eight that the right stick turns */
 static int pressed_switch[BI_COUNT]; /* the switch a button holds down, plus 1 */
 
 static void pen(int down)
@@ -1246,12 +1326,14 @@ static void synth_button(int b, int down)
         set.pen = (set.pen + 1) % 3;
         settings_save();
         say(0, set.pen == STICK_PEN ? "right stick: pen, click to touch" : set.pen == STICK_PAD ? "right stick: Time Trip pad"
-            : "right stick: knobs. left/right: which, up/down: turn");
+            : "right stick: knobs. left/right: which, up/down: turn, click: learn a MIDI CC");
         return;
     }
     if (b == BI_R3) {
         if (set.pen == STICK_PEN)
             pen(1);
+        if (set.pen == STICK_KNOBS)
+            learn_from(stick_knob, 0);
         return;
     }
     if (keys_on()) {
@@ -1282,7 +1364,6 @@ static void synth_button(int b, int down)
 static void knob_stick(void)
 {
     static float at[8] = {64, 64, 64, 64, 64, 64, 64, 64};
-    static int knob;
     static Uint32 last, next;
     Uint32 now = SDL_GetTicks();
     float x = sx[1], y = sy[1], step = 0.15f * (float)SDL_min(now - last, 100u); /* end to end in under a second */
@@ -1291,16 +1372,16 @@ static void knob_stick(void)
         next = 0;
     else if (fabsf(x) > fabsf(y) && now >= next) {
         next = now + (next ? 200 : 350);
-        knob = (knob + (x > 0 ? 1 : 7)) % 8;
-        say(0, "knob %d", knob + 1);
+        stick_knob = (stick_knob + (x > 0 ? 1 : 7)) % 8;
+        say(0, "knob %d", stick_knob + 1);
     }
     if (y == 0.f || fabsf(x) > fabsf(y))
         return;
-    int was = (int)at[knob];
-    at[knob] = SDL_max(0.f, SDL_min(127.f, at[knob] + y * fabsf(y) * step));
-    if ((int)at[knob] != was) {
-        vxt_knob(vxt, knob, (int)at[knob]);
-        say(0, "knob %d: %d", knob + 1, (int)at[knob]);
+    int was = (int)at[stick_knob];
+    at[stick_knob] = SDL_max(0.f, SDL_min(127.f, at[stick_knob] + y * fabsf(y) * step));
+    if ((int)at[stick_knob] != was) {
+        vxt_knob(vxt, stick_knob, (int)at[stick_knob]);
+        say(0, "knob %d: %d", stick_knob + 1, (int)at[stick_knob]);
     }
 }
 
@@ -1544,6 +1625,8 @@ static void button(int b, int down)
         menu_button(b);
     else if (page == PAGE_FILES)
         files_button(b);
+    else if (learn_knob >= 0)
+        learn_button(b);
     else if (vxt && state == VXT_READY)
         synth_button(b, 1);
 }
@@ -1701,6 +1784,7 @@ int main(void)
         list_repeat();
         speed_tick();
         engine_tick();
+        learn_tick();
         if (vxt && state == VXT_READY)
             sticks();
         int notes = ua_tick();
