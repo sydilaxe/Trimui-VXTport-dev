@@ -121,7 +121,17 @@ pub fn snapshot_payload(path: &Path) -> io::Result<Vec<u8>> {
 ///
 /// # Errors
 /// As [`snapshot_payload`].
-pub fn snapshot_payload_from(mut input: impl Read) -> io::Result<Vec<u8>> {
+pub fn snapshot_payload_from(input: impl Read) -> io::Result<Vec<u8>> {
+    let mut out = Vec::new();
+    snapshot_payload_reader(input)?.read_to_end(&mut out)?;
+    Ok(out)
+}
+
+/// [`snapshot_payload_from`] as a stream, for a caller that cannot hold a second payload in memory.
+///
+/// # Errors
+/// Fails if the input cannot be read or is not a snapshot of the current format version.
+pub fn snapshot_payload_reader<R: Read>(mut input: R) -> io::Result<impl Read + use<R>> {
     let mut header = [0u8; HEADER_LEN];
     input.read_exact(&mut header)?;
     if header[..MAGIC.len()] != MAGIC[..] {
@@ -134,9 +144,7 @@ pub fn snapshot_payload_from(mut input: impl Read) -> io::Result<Vec<u8>> {
             format!("snapshot format version {version} is not the current version {SNAPSHOT_VERSION}"),
         ));
     }
-    let mut out = Vec::new();
-    ZlibDecoder::new(input).read_to_end(&mut out)?;
-    Ok(out)
+    Ok(ZlibDecoder::new(input))
 }
 
 /// The delta from `base` to `payload`, two state payloads (see [`Machine::payload`]). This is what
@@ -155,12 +163,121 @@ pub fn encode_delta_with_base_crc(base: &[u8], base_crc: u32, payload: &[u8], pa
     encode_pages_crc(base, base_crc, payload, package)
 }
 
+/// Makes a delta from a payload that is written to it, against a base that is read as a stream: a few
+/// pages of either are in memory at a time. The same bytes as [`encode_delta`] gives.
+struct DeltaWriter<R> {
+    window: Window<R>,
+    ops: Ops,
+    /// The page being filled.
+    page: Vec<u8>,
+    len: usize,
+    crc: crc32fast::Hasher,
+}
+
+impl<R: Read> DeltaWriter<R> {
+    fn new(base: R) -> Self {
+        let window = Window { input: base, crc: crc32fast::Hasher::new(), held: Vec::new(), at: 0, ended: false };
+        Self { window, ops: Ops::default(), page: Vec::with_capacity(PAGE_SIZE), len: 0, crc: crc32fast::Hasher::new() }
+    }
+
+    fn take_page(&mut self) -> io::Result<()> {
+        let start = self.len - self.page.len();
+        self.window.cover(&(start..self.len))?;
+        let kind = locate(&self.window.held, self.window.at, &self.page, start, self.ops.hint);
+        self.ops.push(kind, &self.page);
+        self.crc.update(&self.page);
+        self.page.clear();
+        Ok(())
+    }
+
+    fn finish(mut self, package: &str) -> io::Result<Vec<u8>> {
+        if !self.page.is_empty() {
+            self.take_page()?;
+        }
+        let base_crc = self.window.finish()?;
+        Ok(finish_delta(&self.ops.done(), base_crc, self.len, self.crc.finalize(), package))
+    }
+}
+
+impl<R: Read> Write for DeltaWriter<R> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let n = buf.len().min(PAGE_SIZE - self.page.len());
+        self.page.extend_from_slice(&buf[..n]);
+        self.len += n;
+        if self.page.len() == PAGE_SIZE {
+            self.take_page()?;
+        }
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The part of a streamed base around the page being looked for.
+struct Window<R> {
+    input: R,
+    crc: crc32fast::Hasher,
+    held: Vec<u8>,
+    /// Where `held` starts in the base.
+    at: usize,
+    ended: bool,
+}
+
+impl<R: Read> Window<R> {
+    /// Bytes read, and dropped, at a time.
+    const STEP: usize = 1 << 20;
+
+    /// Hold all of the base that [`locate`] may look at for `range`. Ranges only move forward.
+    fn cover(&mut self, range: &std::ops::Range<usize>) -> io::Result<()> {
+        let reach = SHIFT_RANGE.unsigned_abs();
+        let from = range.start.saturating_sub(reach);
+        if from >= self.at + Self::STEP {
+            let gone = (from - self.at).min(self.held.len());
+            self.held.drain(..gone);
+            self.at += gone;
+        }
+        while !self.ended && self.at + self.held.len() < range.end + reach {
+            self.more()?;
+        }
+        Ok(())
+    }
+
+    fn more(&mut self) -> io::Result<()> {
+        let old = self.held.len();
+        let read = (&mut self.input).take(Self::STEP as u64).read_to_end(&mut self.held)?;
+        self.crc.update(&self.held[old..]);
+        self.ended = read == 0;
+        Ok(())
+    }
+
+    /// Read what is left; the checksum of the whole base.
+    fn finish(mut self) -> io::Result<u32> {
+        while !self.ended {
+            self.held.clear();
+            self.more()?;
+        }
+        Ok(self.crc.finalize())
+    }
+}
+
 /// Read a delta's header without applying it.
 ///
 /// # Errors
 /// Fails if the bytes are not a delta of a layout this build reads.
 pub fn inspect(delta: &[u8]) -> Result<DeltaInfo, DeltaError> {
     parse_header(delta).map(|(info, _)| info)
+}
+
+/// Whether a delta is all there: a file cut short, or with a hole, is not. It is not applied, so what it
+/// describes may still not fit this build.
+#[must_use]
+pub fn intact(delta: &[u8]) -> bool {
+    let Ok((_, body_at)) = parse_header(delta) else { return false };
+    let Some(body) = delta.get(body_at..) else { return false };
+    let mut stream = ZlibDecoder::new(body);
+    io::copy(&mut stream, &mut io::sink()).is_ok() && stream.total_in() as usize == body.len()
 }
 
 impl Machine {
@@ -227,12 +344,38 @@ impl Machine {
         encode_pages(base, &self.payload(), package)
     }
 
+    /// [`state_delta`](Self::state_delta) with the base read as a stream and this machine's payload
+    /// never in memory as a whole. Slower: the base is unpacked while the machine waits.
+    ///
+    /// # Errors
+    /// Fails if the base cannot be read.
+    ///
+    /// # Panics
+    /// If `package` is longer than [`MAX_TAG_LEN`] bytes.
+    pub fn state_delta_streamed(&self, base: impl Read, package: &str) -> io::Result<Vec<u8>> {
+        let cfg = bincode::config::standard();
+        let mut out = DeltaWriter::new(base);
+        bincode::serde::encode_into_std_write(self, &mut out, cfg).map_err(io::Error::other)?;
+        bincode::serde::encode_into_std_write(&self.board.dsp, &mut out, cfg).map_err(io::Error::other)?;
+        out.finish(package)
+    }
+
     /// The machine a delta describes, rebuilt on `base`.
     ///
     /// # Errors
     /// Fails if the delta is not readable, was made for another package or snapshot version, was
     /// made against another base, or is damaged.
     pub fn from_delta(base: &[u8], delta: &[u8], package: &str) -> Result<Machine, DeltaError> {
+        let payload = apply_pages(base.to_vec(), delta, package)?;
+        from_payload(&payload)
+    }
+
+    /// [`from_delta`](Self::from_delta) that turns `base` itself into the payload, so there is never
+    /// a second one in memory.
+    ///
+    /// # Errors
+    /// As [`from_delta`](Self::from_delta).
+    pub fn from_delta_owned(base: Vec<u8>, delta: &[u8], package: &str) -> Result<Machine, DeltaError> {
         let payload = apply_pages(base, delta, package)?;
         from_payload(&payload)
     }
@@ -352,17 +495,18 @@ const OP_SAME: u8 = 0;
 const OP_SHIFTED: u8 = 1;
 const OP_LITERAL: u8 = 2;
 
-/// Where page `range` of `cur` sits in `base`, if it is there at all.
-fn locate(base: &[u8], cur: &[u8], range: &std::ops::Range<usize>, hint: isize) -> Kind {
-    let page = &cur[range.clone()];
-    if base.len() >= range.end && &base[range.clone()] == page {
+/// Where `page`, which starts at `at_page` in the payload, sits in the base, if it is there at all. `held` is the base from byte
+/// `at` on: all of it, or at least the part within [`SHIFT_RANGE`] of the page.
+fn locate(held: &[u8], at: usize, page: &[u8], at_page: usize, hint: isize) -> Kind {
+    let base_at = |start: usize| start.checked_sub(at).and_then(|s| held.get(s..s + page.len()));
+    if base_at(at_page) == Some(page) {
         return Kind::Same;
     }
     let matches = |d: isize| {
-        let Ok(start) = usize::try_from(range.start as isize + d) else {
+        let Ok(start) = usize::try_from(at_page as isize + d) else {
             return false;
         };
-        start + page.len() <= base.len() && base[start..start + page.len()] == *page
+        base_at(start) == Some(page)
     };
     if hint != 0 && matches(hint) {
         return Kind::Shifted(hint);
@@ -385,53 +529,68 @@ fn encode_pages(base: &[u8], current: &[u8], package: &str) -> Vec<u8> {
 
 /// [`encode_pages`] with the base's checksum given.
 fn encode_pages_crc(base: &[u8], base_crc: u32, current: &[u8], package: &str) -> Vec<u8> {
-    assert!(package.len() <= MAX_TAG_LEN, "package tag longer than {MAX_TAG_LEN} bytes");
-    let pages = page_count(current.len());
-    let mut body = Vec::new();
-    let mut pending: Option<(Kind, usize)> = None; // (kind, pages in the run so far)
-    let mut hint = 0isize;
-    let mut literal = Vec::new();
-    let flush = |body: &mut Vec<u8>, literal: &mut Vec<u8>, run: (Kind, usize)| {
-        match run.0 {
-            Kind::Same => {
-                body.push(OP_SAME);
-                put_varint(body, run.1 as u64);
-            }
-            Kind::Shifted(d) => {
-                body.push(OP_SHIFTED);
-                put_varint(body, zigzag(d));
-                put_varint(body, run.1 as u64);
-            }
-            Kind::Literal => {
-                body.push(OP_LITERAL);
-                put_varint(body, run.1 as u64);
-                body.append(literal);
-            }
-        }
-    };
-    for index in 0..pages {
+    let mut ops = Ops::default();
+    for index in 0..page_count(current.len()) {
         let range = page_range(index, current.len());
-        let kind = locate(base, current, &range, hint);
+        let kind = locate(base, 0, &current[range.clone()], range.start, ops.hint);
+        ops.push(kind, &current[range]);
+    }
+    finish_delta(&ops.done(), base_crc, current.len(), checksum(current), package)
+}
+
+/// The operations of a delta as they are made, page by page.
+#[derive(Default)]
+struct Ops {
+    body: Vec<u8>,
+    /// The kind of the last run and its pages so far.
+    pending: Option<(Kind, usize)>,
+    /// The last shift a page was found at.
+    hint: isize,
+    literal: Vec<u8>,
+}
+
+impl Ops {
+    fn push(&mut self, kind: Kind, page: &[u8]) {
         if let Kind::Shifted(d) = kind {
-            hint = d;
+            self.hint = d;
         }
-        pending = match pending {
-            Some((k, n)) if k == kind => Some((k, n + 1)),
-            Some(run) => {
-                flush(&mut body, &mut literal, run);
-                Some((kind, 1))
+        match &mut self.pending {
+            Some((k, n)) if *k == kind => *n += 1,
+            _ => {
+                self.flush();
+                self.pending = Some((kind, 1));
             }
-            None => Some((kind, 1)),
-        };
+        }
         if kind == Kind::Literal {
-            literal.extend_from_slice(&current[range]);
+            self.literal.extend_from_slice(page);
         }
     }
-    if let Some(run) = pending {
-        flush(&mut body, &mut literal, run);
+
+    fn flush(&mut self) {
+        let Some((kind, pages)) = self.pending.take() else { return };
+        match kind {
+            Kind::Same => self.body.push(OP_SAME),
+            Kind::Shifted(d) => {
+                self.body.push(OP_SHIFTED);
+                put_varint(&mut self.body, zigzag(d));
+            }
+            Kind::Literal => self.body.push(OP_LITERAL),
+        }
+        put_varint(&mut self.body, pages as u64);
+        self.body.append(&mut self.literal);
     }
+
+    fn done(mut self) -> Vec<u8> {
+        self.flush();
+        self.body
+    }
+}
+
+/// A delta file: the header, then the compressed operations.
+fn finish_delta(body: &[u8], base_crc: u32, len: usize, crc: u32, package: &str) -> Vec<u8> {
+    assert!(package.len() <= MAX_TAG_LEN, "package tag longer than {MAX_TAG_LEN} bytes");
     let mut zw = ZlibEncoder::new(Vec::new(), Compression::fast());
-    zw.write_all(&body).expect("writing to memory cannot fail");
+    zw.write_all(body).expect("writing to memory cannot fail");
     let compressed = zw.finish().expect("finishing a zlib stream in memory cannot fail");
 
     let mut out = Vec::with_capacity(FIXED_HEADER_LEN + package.len() + compressed.len());
@@ -439,8 +598,8 @@ fn encode_pages_crc(base: &[u8], base_crc: u32, current: &[u8], package: &str) -
     out.extend_from_slice(&DELTA_FORMAT.to_le_bytes());
     out.extend_from_slice(&SNAPSHOT_VERSION.to_le_bytes());
     out.extend_from_slice(&(PAGE_SIZE as u32).to_le_bytes());
-    out.extend_from_slice(&(current.len() as u64).to_le_bytes());
-    out.extend_from_slice(&checksum(current).to_le_bytes());
+    out.extend_from_slice(&(len as u64).to_le_bytes());
+    out.extend_from_slice(&crc.to_le_bytes());
     out.extend_from_slice(&base_crc.to_le_bytes());
     out.push(package.len() as u8);
     out.extend_from_slice(package.as_bytes());
@@ -448,8 +607,8 @@ fn encode_pages_crc(base: &[u8], base_crc: u32, current: &[u8], package: &str) -
     out
 }
 
-/// Rebuild the payload a delta describes, on `base`.
-fn apply_pages(base: &[u8], delta: &[u8], package: &str) -> Result<Vec<u8>, DeltaError> {
+/// Rebuild the payload a delta describes, in place of `base`.
+fn apply_pages(base: Vec<u8>, delta: &[u8], package: &str) -> Result<Vec<u8>, DeltaError> {
     let (info, body_at) = parse_header(delta)?;
     if info.snapshot_version != SNAPSHOT_VERSION {
         return Err(DeltaError::Mismatch(format!(
@@ -460,15 +619,19 @@ fn apply_pages(base: &[u8], delta: &[u8], package: &str) -> Result<Vec<u8>, Delt
     if info.package != package {
         return Err(DeltaError::Mismatch(format!("made for package {:?}, not {package:?}", info.package)));
     }
-    if checksum(base) != info.base_crc {
+    if checksum(&base) != info.base_crc {
         return Err(DeltaError::BaseMismatch);
     }
     let len = usize::try_from(info.payload_len).map_err(|_| DeltaError::Corrupt("payload length".into()))?;
     let pages = page_count(len);
 
     // Pages not stored are copied from the base at their aligned position.
-    let mut out = base[..base.len().min(len)].to_vec();
-    out.resize(len, 0);
+    let base_len = base.len();
+    let mut out = base;
+    // A shifted page may read the base a little past the new end, so it is cut only afterwards.
+    out.resize(base_len.max(len), 0);
+    // The base's bytes just before the page being written, which the pages before it replaced.
+    let mut before = [0u8; PAGE_SIZE];
 
     let mut stream = ZlibDecoder::new(&delta[body_at..]);
     let mut body = Vec::new();
@@ -500,18 +663,23 @@ fn apply_pages(base: &[u8], delta: &[u8], package: &str) -> Result<Vec<u8>, Delt
             .ok_or_else(|| DeltaError::Corrupt("run longer than the remaining pages".into()))?;
         for index in next..next + count {
             let range = page_range(index, len);
+            let mut old = [0u8; PAGE_SIZE];
+            old[..range.len()].copy_from_slice(&out[range.clone()]);
             match op {
                 OP_SAME => {
-                    if base.len() < range.end {
+                    if base_len < range.end {
                         return Err(DeltaError::Corrupt("unchanged page beyond the base".into()));
                     }
                 }
                 OP_SHIFTED => {
                     let start = usize::try_from(range.start as isize + shift)
                         .ok()
-                        .filter(|&s| s + range.len() <= base.len())
+                        .filter(|&s| s + range.len() <= base_len && shift.unsigned_abs() <= PAGE_SIZE)
                         .ok_or_else(|| DeltaError::Corrupt("shifted page outside the base".into()))?;
-                    out[range.clone()].copy_from_slice(&base[start..start + range.len()]);
+                    let behind = range.start.saturating_sub(start).min(range.len());
+                    out.copy_within(start + behind..start + range.len(), range.start + behind);
+                    let from = PAGE_SIZE - range.start.saturating_sub(start);
+                    out[range.start..range.start + behind].copy_from_slice(&before[from..from + behind]);
                 }
                 _ => {
                     let page = body
@@ -521,12 +689,14 @@ fn apply_pages(base: &[u8], delta: &[u8], package: &str) -> Result<Vec<u8>, Delt
                     pos += range.len();
                 }
             }
+            before = old;
         }
         next += count;
     }
     if pos != body.len() {
         return Err(DeltaError::Corrupt("data after the last operation".into()));
     }
+    out.truncate(len);
     if checksum(&out) != info.payload_crc {
         return Err(DeltaError::Corrupt("the rebuilt state fails its checksum".into()));
     }
@@ -637,6 +807,30 @@ mod tests {
             .collect()
     }
 
+    /// Bytes put in and taken out shift every page after them, by up to the range the encoder looks
+    /// in: the rebuilt payload is right although it is made in the base's own memory, and a base
+    /// read as a stream gives the same delta.
+    #[test]
+    fn shifted_pages_rebuild_in_place_and_streamed() {
+        let base = noise(700 * PAGE_SIZE + 77, 9);
+        for shift in [1, 7, 2047, 2048] {
+            let mut longer = base.clone();
+            longer.splice(5000..5000, noise(shift, 3));
+            let mut shorter = base.clone();
+            shorter.drain(5000..5000 + shift);
+            let mut both = longer.clone();
+            both.drain(300 * PAGE_SIZE..300 * PAGE_SIZE + shift + 1);
+            for current in [longer, shorter, both] {
+                let delta = encode_pages(&base, &current, "pkg");
+                assert!(delta.len() < 8 * PAGE_SIZE, "shift {shift}: the pages were found");
+                assert!(apply_pages(base.clone(), &delta, "pkg").expect("apply") == current, "shift {shift}");
+                let mut streamed = DeltaWriter::new(&base[..]);
+                streamed.write_all(&current).expect("stream");
+                assert!(streamed.finish("pkg").expect("stream") == delta, "shift {shift}");
+            }
+        }
+    }
+
     #[test]
     fn pages_round_trip_across_length_changes() {
         let base = noise(3 * PAGE_SIZE + 100, 1);
@@ -647,7 +841,7 @@ mod tests {
         longer[10] ^= 1;
         for current in [&base[..], &shorter[..], &longer[..], &[][..]] {
             let delta = encode_pages(&base, current, "pkg");
-            let rebuilt = apply_pages(&base, &delta, "pkg").expect("apply");
+            let rebuilt = apply_pages(base.clone(), &delta, "pkg").expect("apply");
             assert_eq!(rebuilt, current);
         }
     }
@@ -661,7 +855,7 @@ mod tests {
         let one = encode_pages(&base, &current, "pkg");
         assert!(one.len() >= same.len() + PAGE_SIZE / 2, "the changed page is stored");
         assert!(one.len() <= same.len() + PAGE_SIZE + 64, "one changed page costs about one page");
-        assert_eq!(apply_pages(&base, &one, "pkg").expect("apply"), current);
+        assert_eq!(apply_pages(base.clone(), &one, "pkg").expect("apply"), current);
     }
 
     #[test]
@@ -674,13 +868,13 @@ mod tests {
         current.extend_from_slice(&base[100..]);
         let delta = encode_pages(&base, &current, "pkg");
         assert!(delta.len() < 2 * PAGE_SIZE, "a 5-byte insert costs about one page, got {} bytes", delta.len());
-        assert_eq!(apply_pages(&base, &delta, "pkg").expect("apply"), current);
+        assert_eq!(apply_pages(base.clone(), &delta, "pkg").expect("apply"), current);
 
         let mut shorter = base.clone();
         shorter.drain(3000..3007);
         let delta = encode_pages(&base, &shorter, "pkg");
         assert!(delta.len() < 2 * PAGE_SIZE, "a 7-byte removal costs about one page, got {} bytes", delta.len());
-        assert_eq!(apply_pages(&base, &delta, "pkg").expect("apply"), shorter);
+        assert_eq!(apply_pages(base.clone(), &delta, "pkg").expect("apply"), shorter);
     }
 
     /// Encoded in pieces, the payload is byte for byte the whole one; stopped, it ends within a

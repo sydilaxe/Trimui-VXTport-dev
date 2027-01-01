@@ -59,7 +59,7 @@ namespace esp
 		// esp-native: the runtime image was changed from outside (a restored state).
 		void stateChanged()
 		{
-#if CHIPS_JIT_X86_64
+#if CHIPS_JIT_ASMJIT
 			m_second.stateChanged();
 #endif
 		}
@@ -70,7 +70,7 @@ namespace esp
 		void setBackgroundCompile(bool background) 
 		{
 			m_compiler.setSynchronous(!background);
-#if CHIPS_JIT_X86_64
+#if CHIPS_JIT_ASMJIT
 			m_second.setSynchronous(!background);
 #endif
 		}
@@ -78,7 +78,7 @@ namespace esp
 		// esp-native: frames on second-tier kernels, their compiles, the last one's code bytes and assumptions.
 		std::array<uint64_t, 4> secondTierStatistics() const
 		{
-#if CHIPS_JIT_X86_64
+#if CHIPS_JIT_ASMJIT
 			const auto& s = m_second.statistics();
 			return {s.frames, s.compiles, s.codeSize, s.assumptions};
 #else
@@ -130,7 +130,7 @@ namespace esp
 		// edge, as many as need no other attention. Returns the frames run (see SecondTier::runSteady).
 		uint32_t runSteady(uint32_t frames, const AudioFrames& io)
 		{
-#if CHIPS_JIT_X86_64
+#if CHIPS_JIT_ASMJIT
 			if (m_steady)
 			{
 				const uint32_t n = m_second.runSteady(m_interpreter, frames, io);
@@ -145,7 +145,7 @@ namespace esp
 		void writeGRAM(int32_t value, uint8_t offset)
 		{
 			m_runtime->writeGram(value, offset);
-#if CHIPS_JIT_X86_64
+#if CHIPS_JIT_ASMJIT
 			// Before sync() the rings have yet to turn.
 			const auto slot = uint8_t(offset + (m_ranFrame ? 1 : 0));
 			if (m_second.varies(slot))
@@ -218,7 +218,7 @@ namespace esp
 		unsigned m_quietFrames = 0;
 		bool m_ranFrame = false;	// since the last sync()
 		bool m_steady = false;		// the last frame ran on a second-tier kernel
-#if CHIPS_JIT_X86_64
+#if CHIPS_JIT_ASMJIT
 		SecondTier<lg2eramSize> m_second;
 #endif
 		// Last, so its thread is joined before anything a compile or a retired kernel touches goes away.
@@ -258,7 +258,7 @@ namespace esp
 				if (m_quietFrames >= kSettleFrames && clocks <= FRAME_CLOCKS && !eram.active() && !eram.deferredCommand &&
 					eram.nextCommandCycle <= eram.cycle && m_interpreter.batchedFrameReady())
 				{
-#if CHIPS_JIT_X86_64
+#if CHIPS_JIT_ASMJIT
 					if (m_second.run(m_interpreter, clocks, compilationConfiguration()))
 					{
 						m_interpreter.finishBatchedFrame(clocks);

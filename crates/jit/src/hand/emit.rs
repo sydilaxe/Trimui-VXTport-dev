@@ -224,6 +224,7 @@ pub(crate) const CTX_LAST_PC: i32 = offset_of!(BlockCtx, last_pc) as i32;
 pub(crate) const CTX_LINKS: i32 = offset_of!(BlockCtx, links) as i32;
 pub(crate) const CTX_JUMPS: i32 = offset_of!(BlockCtx, jumps) as i32;
 pub(crate) const CTX_LINK_HITS: i32 = offset_of!(BlockCtx, link_hits) as i32;
+pub(crate) const CTX_SEARCHES: i32 = offset_of!(BlockCtx, searches) as i32;
 pub(crate) const CTX_IRQ: i32 = offset_of!(BlockCtx, irq) as i32;
 pub(crate) const CTX_STOPS: i32 = offset_of!(BlockCtx, stops) as i32;
 pub(crate) const CTX_CHAINS: i32 = offset_of!(BlockCtx, chains) as i32;

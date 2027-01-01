@@ -52,6 +52,11 @@ pub(crate) struct Shared {
     pub dropped_frames: AtomicU64,
     /// When set, the worker publishes the framebuffer about 30 times per second.
     pub framebuffer_enabled: AtomicBool,
+    /// Counts the pictures in `framebuffer`: one is drawn only when the synth's screen memory was written to.
+    pub framebuffer_generation: AtomicU64,
+    /// When set, the worker reads the patch out of the synth's memory for `synth_state` as often as it looks at
+    /// the screen. Off for a host that does not show it.
+    pub synth_display: AtomicBool,
     /// Requests the HD path. Setting it does not change what the worker publishes yet: the HD path
     /// is not wired up. Nothing calls `Machine::set_hd_recording`, so the worker does not intercept
     /// `vapp1` draw calls, and `hd_framebuffer` is never written and stays empty (the API returns
@@ -154,6 +159,8 @@ pub(crate) struct Shared {
     /// ready (so its pages are resident), and handed back after every request. Kept here, not in
     /// a requester, because the plugin makes a new requester for each save.
     pub state_buffer: Mutex<Option<Vec<u8>>>,
+    /// `Options::low_memory`, set when the worker starts.
+    pub low_memory: std::sync::atomic::AtomicBool,
     /// The patch-memory copy of a preset read (`StateRequester::request_preset`), handed back after
     /// every read the same way as `state_buffer`.
     pub preset_buffer: Mutex<Option<Vec<u8>>>,
@@ -234,6 +241,8 @@ impl Shared {
             dsp_failed: AtomicU64::new(0),
             dsp_gate: Mutex::new(String::new()),
             framebuffer: Mutex::new(vec![0; pixels]),
+            framebuffer_generation: AtomicU64::new(0),
+            synth_display: AtomicBool::new(true),
             hd_framebuffer: Mutex::new(HdBuffer::default()),
             synth_state: Mutex::new(None),
             synth_catalog: Mutex::new(None),
@@ -268,6 +277,7 @@ impl Shared {
             host_pull: AtomicUsize::new(DEFAULT_HOST_PULL),
             fill_floor: AtomicUsize::new(0),
             state_buffer: Mutex::new(None),
+            low_memory: std::sync::atomic::AtomicBool::new(false),
             preset_buffer: Mutex::new(None),
             preset_read_until: Mutex::new(None),
             delta_threads: DeltaThreads::default(),

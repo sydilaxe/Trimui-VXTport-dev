@@ -986,6 +986,7 @@ dependencies = [
  "hmac",
  "libc",
  "memmap2",
+ "serde",
  "sh4",
  "sha2",
  "windows-sys 0.61.2",
@@ -1168,6 +1169,14 @@ dependencies = [
  "sha2",
  "thiserror",
  "zip",
+]
+
+[[package]]
+name = "vxt-brick"
+version = "0.1.0"
+dependencies = [
+ "machine",
+ "vxt-engine",
 ]
 
 [[package]]

@@ -1670,6 +1670,11 @@ struct ResumingHost {
     /// Cycle the devices are at.
     synced: u64,
     resumed: u64,
+    /// The host does the step at stops itself ([`JitHost::take_over`]), so often so far.
+    takes: bool,
+    taken: u64,
+    /// The cycles of those steps beyond the one that each counts for.
+    beyond: u64,
 }
 
 impl JitHost for ResumingHost {
@@ -1693,13 +1698,21 @@ impl JitHost for ResumingHost {
         self.resumed += 1;
         Some(Resume { limit: now + 1 + self.rng.below(300), irq: 0 })
     }
+    fn take_over(&mut self, cpu: &mut Cpu) -> Option<u64> {
+        if !self.takes || self.rng.below(4) == 0 {
+            return None;
+        }
+        self.beyond += u64::from(cpu.step(&mut self.bus)) - 1;
+        self.taken += 1;
+        Some(1)
+    }
 }
 
 /// Runs that go on in place, over the structured random programs: every run must end with the
 /// interpreter's state after the same number of steps and cycles, within its step limit.
 #[test]
 fn resumed_runs_match_interpreter() {
-    let mut resumed = 0;
+    let (mut resumed, mut taken) = (0, 0);
     for seed in 1..=100u64 {
         let mut rng = Rng(seed.wrapping_mul(0xA24B_AED4_963E_E407) | 1);
         let mut code = random_cfg(&mut rng);
@@ -1725,9 +1738,15 @@ fn resumed_runs_match_interpreter() {
         let program = [(CFG_BASE, code)];
         let (mut cpu_i, mut bus_i) = start_state(&program, &setup);
         let (mut cpu, bus) = start_state(&program, &setup);
-        let mut host = ResumingHost { bus, rng, synced: 0, resumed: 0 };
+        let takes = seed % 4 < 2;
+        let mut host = ResumingHost { bus, rng, synced: 0, resumed: 0, takes, taken: 0, beyond: 0 };
         let mut jit = Jit::with_backend(Backend::Hand).expect("JIT");
         jit.set_block_timing(true);
+        if takes {
+            let len = program[0].1.len() as u32;
+            let stops: Vec<u32> = (0..6).map(|_| CFG_BASE + 2 * host.rng.below(u64::from(len)) as u32).collect();
+            jit.set_extra_stops(&stops);
+        }
         jit.set_region_hot(if seed % 2 == 0 { TEST_REGION_HOT } else { 0 });
         let (mut total, mut interp) = (Totals { cycles: 0, steps: 0 }, Totals { cycles: 0, steps: 0 });
         while total.steps < 4000 {
@@ -1756,13 +1775,16 @@ fn resumed_runs_match_interpreter() {
                 interp.steps += 1;
             }
             let at = format!("seed {seed}, step {}", total.steps);
-            assert_eq!(interp, total, "{at}: cycles and steps differ");
+            let real = Totals { cycles: total.cycles + host.beyond, steps: total.steps };
+            assert_eq!(interp, real, "{at}: cycles and steps differ");
             assert_eq!(format!("{cpu_i:?}"), format!("{cpu:?}"), "{at}: CPU state differs");
             assert!(bus_i.mem == host.bus.mem, "{at}: RAM differs");
         }
         resumed += host.resumed;
+        taken += host.taken;
     }
     assert!(resumed > 2000, "{resumed} runs went on");
+    assert!(taken > 1000, "the host took over {taken} times");
 }
 
 /// Budgets at every point: the same structured programs with step limits from 1 to 200 (every
@@ -1815,6 +1837,38 @@ fn region_across_two_pages_is_dropped_when_one_page_is_written() {
     );
     assert!(jit.stats.invalidated > 0, "the page write invalidated nothing");
     assert!(jit.stats.regions_formed > 0, "no region was formed");
+}
+
+#[test]
+fn regions_have_each_step_once() {
+    use crate::Region;
+    use std::collections::HashSet;
+    let mut bus = TestBus::new();
+    bus.load(
+        0x0001_0000,
+        &[
+            0x7001, // add #1,r0
+            0x7101, // add #1,r1     0x10002: the branch below lands here, inside the first unit
+            0x4210, // dt r2
+            0x8BFC, // bf 0x10002
+            0x7301, // add #1,r3
+            0x4410, // dt r4         0x1000A
+            0x8BF8, // bf 0x10000
+            0xAFFB, // bra 0x10008
+            NOP,
+        ],
+    );
+    let key = Key::of(sr::MD, 0x0004_0001);
+    let pcs = |r: &Region| -> Vec<u32> { r.units.iter().flat_map(|u| u.steps.iter().map(|s| s.pc)).collect() };
+    let region = Region::form(&mut bus, 0x0001_0000, key).expect("a region");
+    let all = pcs(&region);
+    assert_eq!(all.len(), all.iter().collect::<HashSet<_>>().len(), "a step is there twice: {all:x?}");
+    assert!(region.target(0x0001_0002, key).is_some(), "the loop's head starts a unit");
+    // What another region has stays out.
+    let has = HashSet::from([(0x0001_0002, key)]);
+    let region = Region::form_with_stops(&mut bus, 0x0001_0008, key, &[], &|at| has.contains(at)).expect("a region");
+    assert!(region.target(0x0001_0000, key).is_some());
+    assert!(!pcs(&region).contains(&0x0001_0002), "{:x?}", pcs(&region));
 }
 
 #[test]
@@ -2866,7 +2920,9 @@ fn block_timing_native_loops_end_at_a_pass_end() {
                 let run =
                     compare_block_timed(backend, &[(0x1_0000, code.clone())], |_, _| {}, 200, region_hot, Some(cap), cap);
                 let out = run.first.expect("entered at cycle 0: compiled");
-                assert!(out.steps > before && (out.steps - before) % pass == 0, "cap {cap}: {} steps", out.steps);
+                // A region's unit ends where the loop starts, so its run may end there too.
+                let least = if region_hot == 0 { before + pass } else { before.max(1) };
+                assert!(out.steps >= least && (out.steps - before) % pass == 0, "cap {cap}: {} steps", out.steps);
                 assert!(out.cycles >= cap, "cap {cap}: the run stopped at {} before the cap", out.cycles);
                 if region_hot == 0 {
                     assert_eq!(out.entries, 1, "cap {cap}: the passes are native loop passes");

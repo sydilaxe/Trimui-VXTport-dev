@@ -22,6 +22,8 @@ use std::collections::VecDeque;
 use esp_dsp::{Esp19, FRAME_CLOCKS};
 use esp_native::{Compile, Engine as NativeKernels, NativeEsp};
 
+use crate::esp_thread::{ChipCell, Edges, FrameOut};
+
 /// SH-4 cycles per second on the board (the CPU clock the timing parameters count).
 pub const CPU_HZ: u64 = 240_000_000;
 /// DSP sample rate: one program pass per sample.
@@ -90,7 +92,7 @@ pub enum DspEngine {
 
 /// The chip in one of the two engines. The state moves between them through the chip state image
 /// (`esp_dsp::Esp::export_image`), so switching engines loses nothing.
-enum Chip {
+pub(crate) enum Chip {
     Interpreter(Box<Esp19>),
     Native(Box<NativeEsp>),
 }
@@ -98,7 +100,7 @@ enum Chip {
 impl Chip {
     /// A chip in power-on state, in `engine`, with the board's 44.1 kHz external clock present
     /// (required by VC-1 D-50, which leaves ESP internal clock bit `cfg[2].7` clear).
-    fn power_on(engine: DspEngine, background: bool) -> Self {
+    pub(crate) fn power_on(engine: DspEngine, background: bool) -> Self {
         match engine {
             DspEngine::Interpreter => {
                 let mut c = Box::new(Esp19::new());
@@ -157,7 +159,7 @@ impl Chip {
         c
     }
 
-    fn host_write(&mut self, addr: u32, value: u8) {
+    pub(crate) fn host_write(&mut self, addr: u32, value: u8) {
         match self {
             Self::Interpreter(c) => c.host_write(addr, value),
             Self::Native(c) => c.host_write(addr, value),
@@ -206,6 +208,48 @@ impl Chip {
         }
     }
 
+    /// Whole frames in a row, each with its DMA inputs and, if external audio is connected, that. At most
+    /// [`MAX_BATCH`].
+    pub(crate) fn run_frames(&mut self, words: &[[i32; 8]], ext: Option<&[[i32; 2]]>, out: &mut [FrameOut]) -> Edges {
+        match self {
+            Self::Native(c) => {
+                if let ([w], [o]) = (words, &mut *out) {
+                    let (dac, dma, edges, falls) = c.run_audio_frame(FRAME_CLOCKS, Some(w), ext.and_then(<[_]>::first));
+                    *o = FrameOut { dac, dma };
+                    return (edges, falls);
+                }
+                let (mut dac, mut dma) = ([[0i32; 8]; MAX_BATCH], [[0i32; 8]; MAX_BATCH]);
+                let n = words.len();
+                let edges = c.run_audio_frames(FRAME_CLOCKS, words, ext, &mut dac[..n], &mut dma[..n]);
+                for (o, (dac, dma)) in out.iter_mut().zip(dac.into_iter().zip(dma)) {
+                    *o = FrameOut { dac, dma };
+                }
+                edges
+            }
+            Self::Interpreter(c) => {
+                let (mut edges, mut falls) = (0u64, 0u64);
+                for (i, (w, o)) in words.iter().zip(out).enumerate() {
+                    c.run_program(FRAME_CLOCKS);
+                    o.dac = OUTPUT_TAPS.map(|t| c.read_gram(t) << 8);
+                    o.dma = DMA_RETURN_TAPS.map(|t| c.read_gram(t) << 8);
+                    for (&k, &v) in INPUT_OFFSETS.iter().zip(w) {
+                        c.write_gram(v >> 8, k);
+                    }
+                    if let Some(ext) = ext {
+                        c.write_gram(ext[i][0] >> 8, EXT_INPUT_OFFSETS[0]);
+                        c.write_gram(ext[i][1] >> 8, EXT_INPUT_OFFSETS[1]);
+                    }
+                    c.sync();
+                    for edge in c.drain_dint_edges() {
+                        edges += 1;
+                        falls += u64::from(edge.before & 1 != 0 && edge.after & 1 == 0);
+                    }
+                }
+                (edges, falls)
+            }
+        }
+    }
+
     /// Drain the DINT edges of the last frame, calling `f(before, after)` for each.
     fn drain_dint(&mut self, mut f: impl FnMut(u8, u8)) {
         match self {
@@ -236,7 +280,7 @@ fn next_ext(input: &mut VecDeque<[i32; 2]>, mix: &mut VecDeque<i32>) -> [i32; 2]
 
 /// The DSP chip, its frame count and the audio FIFOs between the board's DMA and the chip.
 pub struct Dsp {
-    chip: Chip,
+    chip: ChipCell,
     /// Frames run since power-on (frame `k` covers cycles `[k, k+1) * CPU_HZ / SAMPLE_RATE`).
     frames: u64,
     /// Input words from the DMA (slot order), consumed 8 per frame.
@@ -295,7 +339,7 @@ pub struct DspCost {
 impl Dsp {
     fn with_chip(chip: Chip, frames: u64, in_words: VecDeque<i32>, out_words: VecDeque<i32>) -> Self {
         Self {
-            chip,
+            chip: ChipCell::new(chip),
             frames,
             in_words,
             ext_in_frames: VecDeque::with_capacity(EXT_FIFO_LIMIT),
@@ -326,15 +370,15 @@ impl Dsp {
     /// The engine running the chip.
     #[must_use]
     pub fn engine(&self) -> DspEngine {
-        self.chip.engine()
+        self.chip.lock().engine()
     }
 
     /// Switch the chip to `engine`, keeping its state (through the chip state image). Frames,
     /// FIFOs and capture are unchanged.
     pub fn set_engine(&mut self, engine: DspEngine) {
-        if self.chip.engine() != engine {
-            let image = self.chip.export();
-            self.chip = Chip::from_image(engine, self.native_background, &image);
+        if self.chip.lock().engine() != engine {
+            let image = self.chip.lock().export();
+            *self.chip.lock() = Chip::from_image(engine, self.native_background, &image);
         }
     }
 
@@ -346,9 +390,9 @@ impl Dsp {
             return;
         }
         self.native_background = background;
-        if self.chip.engine() == DspEngine::Native {
-            let image = self.chip.export();
-            self.chip = Chip::from_image(DspEngine::Native, background, &image);
+        if self.chip.lock().engine() == DspEngine::Native {
+            let image = self.chip.lock().export();
+            *self.chip.lock() = Chip::from_image(DspEngine::Native, background, &image);
         }
     }
 
@@ -360,7 +404,7 @@ impl Dsp {
     /// Host-bus read of byte `addr & 3` of the 32-bit host read register.
     #[must_use]
     pub fn host_read(&self, addr: u32) -> u8 {
-        self.chip.host_read(addr)
+        self.chip.lock().host_read(addr)
     }
 
     /// Queue one DMA input word (area-1 write, in slot order).
@@ -486,7 +530,7 @@ impl Dsp {
     /// engine its kernel bookkeeping and the kernel gate's last decision). Not snapshotted.
     #[must_use]
     pub fn cost(&self) -> DspCost {
-        let (native, gate) = match &self.chip {
+        let (native, gate) = match &*self.chip.lock() {
             Chip::Native(c) => (Some(c.statistics()), Some(c.gate_report())),
             Chip::Interpreter(_) => (None, None),
         };
@@ -500,60 +544,41 @@ impl Dsp {
         self.frame_outputs(outs, dma_outs);
     }
 
-    /// Combined fast path for one DREQ-paced audio frame on the native ESP engine: runs the
-    /// program pass, reads the 8 DAC taps and 8 DMA return taps, writes the 8 DMA inputs (and
-    /// optional external stereo inputs), syncs, captures stereo/tap outputs, and drains DINT edges
-    /// in a single FFI call without touching the input/output FIFOs.
-    pub(crate) fn run_audio_frame_direct(&mut self, in_words: &[i32; 8]) -> [i32; 8] {
-        let ext = if self.ext_active { Some(next_ext(&mut self.ext_in_frames, &mut self.ext_mix)) } else { None };
-        let start = self.time_program.then(std::time::Instant::now);
-        let (dac_outs, dma_outs, edges, falls) = match &mut self.chip {
-            Chip::Native(c) => c.run_audio_frame(FRAME_CLOCKS, Some(in_words), ext.as_ref()),
-            Chip::Interpreter(c) => {
-                c.run_program(FRAME_CLOCKS);
-                let dac = OUTPUT_TAPS.map(|o| c.read_gram(o) << 8);
-                let dma = DMA_RETURN_TAPS.map(|o| c.read_gram(o) << 8);
-                for (&k, &v) in INPUT_OFFSETS.iter().zip(in_words) {
-                    c.write_gram(v >> 8, k);
-                }
-                if let Some(ext) = ext {
-                    c.write_gram(ext[0] >> 8, EXT_INPUT_OFFSETS[0]);
-                    c.write_gram(ext[1] >> 8, EXT_INPUT_OFFSETS[1]);
-                }
-                c.sync();
-                let (mut f, mut e) = (0u64, 0u64);
-                for edge in c.drain_dint_edges() {
-                    e += 1;
-                    f += u64::from(edge.before & 1 != 0 && edge.after & 1 == 0);
-                }
-                (dac, dma, e, f)
-            }
-        };
-        if let Some(start) = start {
-            self.run_time += start.elapsed();
-        }
-        self.frames += 1;
-        if self.capture.len() < self.capture_limit {
-            self.capture.push([dac_outs[STEREO_TAPS.0], dac_outs[STEREO_TAPS.1]]);
-        }
-        if self.taps.len() < self.taps_limit {
-            self.taps.push(dac_outs);
-        }
-        self.irq0_total += falls;
-        self.dint_total += edges;
-        dma_outs
+    /// Put the chip on a thread of its own (`true`), or run it on the machine's: see
+    /// [`esp_thread`](crate::esp_thread). With a thread, the capture and what the SH-4 gets back from the chip
+    /// are [`DELAY`](crate::esp_thread::DELAY) frames late.
+    ///
+    /// # Errors
+    /// Fails if the thread cannot start.
+    pub fn set_threaded(&mut self, on: bool) -> std::io::Result<()> {
+        self.chip.set_threaded(on)
     }
 
-    /// [`Dsp::run_audio_frame_direct`] for each frame of `in_words` in a row (at most
-    /// [`MAX_BATCH`]), one FFI call on the native engine.
+    /// Whether the chip has a thread of its own.
+    #[must_use]
+    pub fn is_threaded(&self) -> bool {
+        self.chip.is_threaded()
+    }
+
+    /// Time the chip's thread has worked, in nanoseconds.
+    #[must_use]
+    pub fn thread_busy_nanos(&self) -> u64 {
+        self.chip.busy_nanos()
+    }
+
+    /// Combined fast path for one DREQ-paced audio frame: [`Dsp::run_audio_batch_direct`] for one.
+    pub(crate) fn run_audio_frame_direct(&mut self, in_words: &[i32; 8]) -> [i32; 8] {
+        let mut out = [[0; 8]];
+        self.run_audio_batch_direct(std::slice::from_ref(in_words), &mut out);
+        out[0]
+    }
+
+    /// Combined fast path for DREQ-paced audio frames in a row (at most [`MAX_BATCH`]): for each, runs the
+    /// program pass, reads the 8 DAC taps and 8 DMA return taps, writes the 8 DMA inputs (and optional
+    /// external stereo inputs), syncs, captures stereo/tap outputs, and drains DINT edges, without touching the
+    /// input/output FIFOs. One FFI call on the native engine.
     pub(crate) fn run_audio_batch_direct(&mut self, in_words: &[[i32; 8]], dma_outs: &mut [[i32; 8]]) {
         let n = in_words.len();
-        let Chip::Native(chip) = &mut self.chip else {
-            for (words, outs) in in_words.iter().zip(dma_outs) {
-                *outs = self.run_audio_frame_direct(words);
-            }
-            return;
-        };
         let mut ext = [[0i32; 2]; MAX_BATCH];
         if self.ext_active {
             for e in &mut ext[..n] {
@@ -561,17 +586,22 @@ impl Dsp {
             }
         }
         let ext = self.ext_active.then_some(&ext[..n]);
-        let mut dac = [[0i32; 8]; MAX_BATCH];
+        let mut out = [FrameOut::default(); MAX_BATCH];
         let start = self.time_program.then(std::time::Instant::now);
-        let (edges, falls) = chip.run_audio_frames(FRAME_CLOCKS, in_words, ext, &mut dac[..n], dma_outs);
+        let (edges, falls) = self.chip.run_frames(in_words, ext, &mut out[..n]);
         if let Some(start) = start {
             self.run_time += start.elapsed();
         }
         self.frames += n as u64;
-        let room = self.capture_limit.saturating_sub(self.capture.len());
-        self.capture.extend(dac[..n].iter().take(room).map(|d| [d[STEREO_TAPS.0], d[STEREO_TAPS.1]]));
-        let room = self.taps_limit.saturating_sub(self.taps.len());
-        self.taps.extend(dac[..n].iter().take(room));
+        for (o, dma) in out[..n].iter().zip(dma_outs) {
+            *dma = o.dma;
+            if self.capture.len() < self.capture_limit {
+                self.capture.push([o.dac[STEREO_TAPS.0], o.dac[STEREO_TAPS.1]]);
+            }
+            if self.taps.len() < self.taps_limit {
+                self.taps.push(o.dac);
+            }
+        }
         self.irq0_total += falls;
         self.dint_total += edges;
     }
@@ -582,14 +612,18 @@ impl Dsp {
     pub(crate) fn frame_program(&mut self) -> ([i32; 8], [i32; 8]) {
         if self.time_program {
             let start = std::time::Instant::now();
-            self.chip.run_program();
+            self.chip.lock().run_program();
             self.run_time += start.elapsed();
         } else {
-            self.chip.run_program();
+            self.chip.lock().run_program();
         }
         // The chip's 24-bit samples are left-justified in the 32-bit DMA word, as the DMA reads them.
-        let dac_outs = OUTPUT_TAPS.map(|o| self.chip.read_gram(o) << 8);
-        let dma_outs = DMA_RETURN_TAPS.map(|o| self.chip.read_gram(o) << 8);
+        let dac_outs = OUTPUT_TAPS.map(|o| self.chip.lock().read_gram(o) << 8);
+        let dma_outs = DMA_RETURN_TAPS.map(|o| self.chip.lock().read_gram(o) << 8);
+        if self.chip.is_threaded() {
+            let due = self.chip.exchange(FrameOut { dac: dac_outs, dma: dma_outs });
+            return (due.dac, due.dma);
+        }
         (dac_outs, dma_outs)
     }
 
@@ -605,16 +639,16 @@ impl Dsp {
         for &k in &INPUT_OFFSETS {
             let v = if whole { self.in_words.pop_front().unwrap_or(0) } else { 0 };
             // The DMA word carries the 24-bit sample above a 8-bit tail (the output is shifted back).
-            self.chip.write_gram(v >> 8, k);
+            self.chip.lock().write_gram(v >> 8, k);
         }
         // Only once external audio is connected: an underrun then reads as silence (0), not as a
         // held sample.
         if self.ext_active {
             let ext = next_ext(&mut self.ext_in_frames, &mut self.ext_mix);
-            self.chip.write_gram(ext[0] >> 8, EXT_INPUT_OFFSETS[0]);
-            self.chip.write_gram(ext[1] >> 8, EXT_INPUT_OFFSETS[1]);
+            self.chip.lock().write_gram(ext[0] >> 8, EXT_INPUT_OFFSETS[0]);
+            self.chip.lock().write_gram(ext[1] >> 8, EXT_INPUT_OFFSETS[1]);
         }
-        self.chip.sync();
+        self.chip.lock().sync();
         self.frames += 1;
     }
 
@@ -636,7 +670,7 @@ impl Dsp {
         // DINT edges are counted for diagnostics only: the audio interrupt comes from the board's
         // IRL source (see `--irl`), not from DINT (no DINT edge occurs in the play state).
         let (mut falls, mut edges) = (0u64, 0u64);
-        self.chip.drain_dint(|before, after| {
+        self.chip.lock().drain_dint(|before, after| {
             edges += 1;
             falls += u64::from(before & 1 != 0 && after & 1 == 0);
         });
@@ -671,7 +705,7 @@ impl Dsp {
     /// 44.1 kHz clock enabled.
     pub fn after_load(&mut self) {
         self.set_engine(DspEngine::default());
-        self.chip.set_external_clock(true);
+        self.chip.lock().set_external_clock(true);
     }
 
     /// An independent copy with the same state and engine (a serialise/deserialise round trip).
@@ -690,7 +724,7 @@ impl Dsp {
     /// Diagnostics: (frames, DINT edges, IRQ0 falling edges, DINT level) since power-on.
     #[must_use]
     pub fn stats(&self) -> (u64, u64, u64, u8) {
-        (self.frames, self.dint_total, self.irq0_total, self.chip.read_dint())
+        (self.frames, self.dint_total, self.irq0_total, self.chip.lock().read_dint())
     }
 
     /// Diagnostics: frames that ran without a whole input frame (8 words), since power-on.
@@ -714,21 +748,21 @@ impl Dsp {
     /// Diagnostics: one GRAM word of the chip.
     #[must_use]
     pub fn read_gram(&self, offset: u8) -> i32 {
-        self.chip.read_gram(offset)
+        self.chip.lock().read_gram(offset)
     }
 
     /// One frame in the reference order (gearmulator `MultiAsic::runForCycles`): program pass,
     /// read the outputs `0x80..=0xFF`, write the given input, then the frame boundary. Diagnostics
     /// and probes only; the board never calls it.
     pub fn probe_frame(&mut self, inputs: &[(u8, i32)]) -> Vec<i32> {
-        self.chip.run_program();
-        let outs = (0x80..=0xffu16).map(|o| self.chip.read_gram(o as u8)).collect();
+        self.chip.lock().run_program();
+        let outs = (0x80..=0xffu16).map(|o| self.chip.lock().read_gram(o as u8)).collect();
         for &(k, v) in inputs {
-            self.chip.write_gram(v, k);
+            self.chip.lock().write_gram(v, k);
         }
-        self.chip.sync();
+        self.chip.lock().sync();
         self.frames += 1;
-        self.chip.drain_dint(|_, _| ());
+        self.chip.lock().drain_dint(|_, _| ());
         outs
     }
 
@@ -742,7 +776,7 @@ impl Dsp {
     /// interpreter tracks them; the native engine reports zeros.
     #[must_use]
     pub fn eram_addr_stats(&self) -> (u32, u32) {
-        match &self.chip {
+        match &*self.chip.lock() {
             Chip::Interpreter(c) => (c.runtime().eram.addr_seen_or, c.runtime().eram.addr_seen_max),
             Chip::Native(_) => (0, 0),
         }
@@ -767,10 +801,11 @@ impl serde::Serialize for Dsp {
             out_words: &'a VecDeque<i32>,
         }
         let canonical;
-        let chip: &Esp19 = match &self.chip {
+        let held = self.chip.lock();
+        let chip: &Esp19 = match &*held {
             Chip::Interpreter(c) => c,
             Chip::Native(_) => {
-                canonical = self.chip.canonical();
+                canonical = held.canonical();
                 &canonical
             }
         };
@@ -842,7 +877,7 @@ mod tests {
                 d.host_write(4 * slot + lane, (word >> (8 * lane)) as u8);
             }
         }
-        d.chip.write_gram(0x0012_3456, 17);
+        d.chip.lock().write_gram(0x0012_3456, 17);
         d
     }
 

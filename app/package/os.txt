@@ -1,0 +1,2 @@
+Put Roland's "V-Synth XT System Update 2.02" here, as the ZIP file Roland offers.
+It is Roland's software and not part of this app.

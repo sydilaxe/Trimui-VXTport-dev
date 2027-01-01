@@ -1,0 +1,22 @@
+[package]
+name = "vxt-brick"
+version = "0.1.0"
+description = "The engine behind a C interface, for the TrimUI Brick app"
+edition.workspace = true
+rust-version.workspace = true
+license = "GPL-3.0-only"
+publish.workspace = true
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+machine = { path = "../machine" }
+vxt-engine = { path = "../engine" }
+
+# The C interface needs `unsafe`; every block says why it is sound.
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+cast_possible_truncation = "allow"
+cast_sign_loss = "allow"
+undocumented_unsafe_blocks = "deny"

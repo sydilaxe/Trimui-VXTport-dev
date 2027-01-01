@@ -7,12 +7,15 @@
 //! runs the same [`sh4::Cpu::step_at`] steps as the interpreter; the host supplies device
 //! advancement through [`JitHost`].
 
+pub mod cores;
 pub mod code_cache;
 mod codegen;
 mod discover;
 mod footprint;
+pub mod guest_ram;
 mod hand;
 mod inline;
+pub mod quick;
 mod region;
 mod regcache;
 mod runtime;
@@ -22,7 +25,6 @@ mod worker;
 mod tests;
 
 use std::cell::Cell;
-use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -30,6 +32,7 @@ use cranelift_jit::JITModule;
 
 type BlockFn = runtime::BlockFn;
 use code_cache::CodeCache;
+use quick::{Map, Set};
 use cranelift_module::FuncId;
 use hand::HandState;
 use sh4::{Bus, Cpu, RamRegion};
@@ -104,6 +107,19 @@ pub trait JitHost {
     /// to date ([`JitHost::resume`]); otherwise it ends there. For block timing only.
     fn resumes(&self) -> bool {
         false
+    }
+
+    /// A run came to a stop at `cpu.pc` and would go on otherwise: do the CPU's work from there, if the host has
+    /// a way of its own to. Returns the steps, and as many cycles, that it counts for, `cpu.retired` being up to
+    /// date. The run goes on at the new PC.
+    fn take_over(&mut self, cpu: &mut Cpu) -> Option<u64> {
+        let _ = cpu;
+        None
+    }
+
+    /// [`JitHost::advance`] over a time in which several events may fall.
+    fn advance_far(&mut self, from: u64, to: u64) {
+        self.advance(from, to);
     }
     /// The devices are at `now`, the end of the last step of the run. The run's new budget when the
     /// dispatcher would enter compiled code at once: the CPU is awake, takes no interrupt, no code was
@@ -282,7 +298,7 @@ const EMPTY: u32 = u32::MAX;
 /// Chain attempts into a block before it is turned into a region (0 turns regions off, the default:
 /// Default chain-attempt threshold before a hot block is promoted to a multi-unit region.
 /// Set `SH4_JIT_REGION_HOT` to override (`0` disables region formation).
-const REGION_HOT: u64 = 2048;
+const REGION_HOT: u64 = 256;
 
 struct Entry {
     pc: u32,
@@ -344,9 +360,9 @@ pub struct Jit {
     entries: Vec<Option<Entry>>,
     free: Vec<u32>,
     /// Compiled blocks, by entry.
-    index: HashMap<(u32, Key), u32>,
+    index: Map<(u32, Key), u32>,
     /// Compiled regions, by entry.
-    regions: HashMap<(u32, Key), u32>,
+    regions: Map<(u32, Key), u32>,
     direct: Vec<Direct>,
     /// Direct-linked successors, read by compiled code (same slots as `direct`, 16 bytes each).
     links: Vec<Link>,
@@ -357,7 +373,7 @@ pub struct Jit {
     jumps: Vec<Link>,
     /// The RAM map of the bus the last run used, rebuilt only when the bus's RAM banks change.
     ram: Option<RamMap>,
-    by_page: HashMap<u32, Vec<u32>>,
+    by_page: Map<u32, Vec<u32>>,
     live: usize,
     seq: u64,
     /// Chain attempts before a block becomes a region (0: no regions).
@@ -372,9 +388,11 @@ pub struct Jit {
     loop_stops: bool,
     /// Loop heads observed changing state repeatedly (active compute loops), suppressed from
     /// `loop_stops` so native loops run uninterrupted without exiting to the dispatcher.
-    suppressed_stops: std::collections::HashSet<u32>,
+    suppressed_stops: Set<u32>,
+    /// The loop heads whose stop bits are set, by bit (see [`Jit::drop_stop`]).
+    heads: Map<usize, Vec<u32>>,
     /// Loop heads proven idle at least once; always kept in `stops` while `loop_stops` is on.
-    proven_idle_stops: std::collections::HashSet<u32>,
+    proven_idle_stops: Set<u32>,
     /// Fixed host hook PCs that always break blocks/regions and return to the host dispatcher.
     extra_stops: Vec<u32>,
     /// Up to two transient return-PC stops (set/cleared in O(1) without flushing).
@@ -383,7 +401,7 @@ pub struct Jit {
     /// 1 compiles on first use (the default).
     hot_after: u32,
     /// Lookups of entries not compiled yet, while `hot_after` is above 1.
-    cold: HashMap<(u32, Key), u32>,
+    cold: Map<(u32, Key), u32>,
     /// The compile worker, when compilation runs off the calling thread (see [`Jit::set_async`]).
     worker: Option<Worker>,
     /// The code cache (see [`Jit::attach_code_cache`]). Declared after `worker`, and must stay there:
@@ -391,12 +409,12 @@ pub struct Jit {
     /// writer, which waits for those clones. Dropping the worker first stops it and drops its jobs.
     code_cache: Option<CodeCache>,
     /// Requests in flight, by entry (async mode).
-    pending: HashMap<(u32, Key), Pending>,
+    pending: Map<(u32, Key), Pending>,
     /// Async hot-region promotion requests in flight (kept separate from `pending` so the existing
     /// single block keeps running seamlessly while the worker compiles the multi-unit region).
-    pending_regions: HashMap<(u32, Key), Pending>,
+    pending_regions: Map<(u32, Key), Pending>,
     /// Entries whose compile failed. They are interpreted until the cache is flushed.
-    failed: std::collections::HashSet<(u32, Key)>,
+    failed: Set<(u32, Key)>,
     /// The id the next request gets. Ids are never reused, so a late result cannot match a later request.
     next_req: u64,
     /// Jobs sent to the worker whose results have not been received yet (cancelled ones included).
@@ -406,11 +424,11 @@ pub struct Jit {
     /// Step PCs of the pending requests, with the number of requests that cover each. An entry
     /// reached inside a pending block is interpreted, not requested: the interpreter runs the
     /// block's steps, and only the block's successors are looked up (as a chain would).
-    covered: HashMap<u32, u32>,
+    covered: Map<u32, u32>,
     /// Step PCs of the live blocks other than each block's entry, with the number of blocks that
     /// hold each. A lookup at one of these PCs right after interpreted steps is a block being
     /// interpreted from the middle (see [`ENTRY_WEIGHT`]).
-    interior: HashMap<u32, u32>,
+    interior: Map<u32, u32>,
     /// A compiled run has finished since the last lookup (see [`ENTRY_WEIGHT`]).
     ran: bool,
     /// Compile threads for async mode (`SH4_JIT_WORKERS`, default 2).
@@ -503,14 +521,14 @@ impl Jit {
             hand,
             entries: Vec::new(),
             free: Vec::new(),
-            index: HashMap::new(),
-            regions: HashMap::new(),
+            index: Map::default(),
+            regions: Map::default(),
             direct: vec![Direct { pc: 0, key: Key(0), id: EMPTY }; DIRECT_SLOTS],
             links: vec![Link::default(); DIRECT_SLOTS],
             link_hits: vec![0; DIRECT_SLOTS],
-            jumps: vec![runtime::NO_JUMP; DIRECT_SLOTS],
+            jumps: vec![runtime::NO_JUMP; runtime::JUMP_SLOTS],
             ram: None,
-            by_page: HashMap::new(),
+            by_page: Map::default(),
             live: 0,
             seq: 0,
             region_hot,
@@ -519,22 +537,23 @@ impl Jit {
             stops: vec![0; runtime::STOP_BYTES].into_boxed_slice(),
             base_stops: vec![0; runtime::STOP_BYTES].into_boxed_slice(),
             loop_stops: false,
-            suppressed_stops: std::collections::HashSet::new(),
-            proven_idle_stops: std::collections::HashSet::new(),
+            suppressed_stops: Set::default(),
+            heads: Map::default(),
+            proven_idle_stops: Set::default(),
             extra_stops: Vec::new(),
             temp_stops: [None, None],
             hot_after: 1,
-            cold: HashMap::new(),
+            cold: Map::default(),
             worker: None,
             code_cache: None,
-            pending: HashMap::new(),
-            pending_regions: HashMap::new(),
-            failed: std::collections::HashSet::new(),
+            pending: Map::default(),
+            pending_regions: Map::default(),
+            failed: Set::default(),
             next_req: 0,
             in_flight: 0,
             cache_in_flight: 0,
-            covered: HashMap::new(),
-            interior: HashMap::new(),
+            covered: Map::default(),
+            interior: Map::default(),
             ran: false,
             workers: std::env::var("SH4_JIT_WORKERS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(2),
             block_timing: false,
@@ -620,7 +639,12 @@ impl Jit {
         };
         let settled = self.region_hot == 0 || entry.region || entry.no_region;
         if settled && link.func != 0 && link.func == entry.func && self.stops[bit >> 3] >> (bit & 7) & 1 == 0 {
-            self.jumps[runtime::jump_slot(link.pc)] = link;
+            // A link that another one threw out would not come back while compiled code finds its block, so it
+            // goes to its second slot instead.
+            let (first, second) = (runtime::jump_slot(link.pc), runtime::jump_slot_2(link.pc));
+            let free = |at: usize| self.jumps[at].func == 0 || self.jumps[at].pc == link.pc;
+            let at = if free(first) || !free(second) { first } else { second };
+            self.jumps[at] = link;
         }
     }
 
@@ -628,6 +652,37 @@ impl Jit {
     fn stop_at(&mut self, pc: u32) {
         set_stop(&mut self.stops, pc);
         self.jumps[runtime::jump_slot(pc)] = runtime::NO_JUMP;
+        self.jumps[runtime::jump_slot_2(pc)] = runtime::NO_JUMP;
+    }
+
+    /// Clear the stop bit of the loop head `pc`, unless something else needs it. The stops could be built anew
+    /// instead, but that looks at every block, and many heads go one after the other when new sounds start to play.
+    fn drop_stop(&mut self, pc: u32) {
+        let bit = stop_bit(pc);
+        if let Some(heads) = self.heads.get_mut(&bit) {
+            heads.retain(|h| *h != pc);
+            if !heads.is_empty() {
+                return;
+            }
+            self.heads.remove(&bit);
+        }
+        if self
+            .proven_idle_stops
+            .iter()
+            .chain(&self.extra_stops)
+            .any(|p| stop_bit(*p) == bit)
+        {
+            return;
+        }
+        self.base_stops[bit >> 3] &= !(1 << (bit & 7));
+        if !self
+            .temp_stops
+            .iter()
+            .flatten()
+            .any(|p| stop_bit(*p) == bit)
+        {
+            self.stops[bit >> 3] &= !(1 << (bit & 7));
+        }
     }
 
     /// Suppress `pc` from automatic `loop_stops` (used when the host observes `pc` changing state
@@ -638,7 +693,7 @@ impl Jit {
             return;
         }
         if self.suppressed_stops.insert(pc) {
-            self.rebuild_stops();
+            self.drop_stop(pc);
         }
     }
 
@@ -661,11 +716,13 @@ impl Jit {
 
     fn rebuild_stops(&mut self) {
         self.base_stops.fill(0);
+        self.heads.clear();
         if self.loop_stops {
             for entry in self.entries.iter().flatten() {
                 for pc in codegen::loop_heads(&entry.steps) {
                     if !self.suppressed_stops.contains(&pc) {
                         set_stop(&mut self.base_stops, pc);
+                        note_head(&mut self.heads, pc);
                     }
                 }
             }
@@ -1014,7 +1071,7 @@ impl Jit {
         if !force_entry && !cached && !self.tier_up(pc, key, from_run) {
             return;
         }
-        let steps = discover::discover_with_stops(bus, pc, key, &self.extra_stops);
+        let steps = discover::discover_with_stops(bus, pc, key, |at| self.extra_stops.contains(&at));
         if steps.is_empty() {
             return;
         }
@@ -1220,6 +1277,14 @@ impl Jit {
         }
     }
 
+    /// Another JIT compiled code from the RAM page at physical address `phys`: stores into it take the full
+    /// check from now on, as if it held code of this one.
+    pub fn note_code_page(&mut self, phys: u32) {
+        if let Some(ram) = self.ram.as_mut() {
+            ram.mark_code_page(phys >> 12);
+        }
+    }
+
     /// Discard every block. Used after flash contents change: the JIT does not track which
     /// memory is flash, and flash writes are rare, so the whole cache goes.
     pub fn invalidate_all(&mut self) {
@@ -1278,6 +1343,13 @@ impl Jit {
         let map: *const [u64; runtime::RAM_MAP_LEN] = &raw const *ram.map;
         let write_map: *const [u64; runtime::WRITE_MAP_LEN] = &raw const *ram.write_map;
         let stops = self.stops.as_ptr();
+        let searches = match &mut self.hand {
+            Some(hand) => {
+                let hot = (self.region_hot > 0).then_some(self.region_hot);
+                hand.searches.get(hot, self.block_timing).expect("memory for a page of code")
+            }
+            None => &[],
+        };
         let outcome = runtime::execute(
             func,
             cpu,
@@ -1287,6 +1359,7 @@ impl Jit {
             &mut self.links,
             &mut self.link_hits,
             &self.jumps,
+            searches,
             map,
             write_map,
             &ram.window,
@@ -1320,7 +1393,7 @@ impl Jit {
 
     /// Compile the block at `pc` under `key` (a region of one unit).
     fn compile<B: Bus>(&mut self, bus: &mut B, pc: u32, key: Key) -> Option<u32> {
-        let steps = discover::discover_with_stops(bus, pc, key, &self.extra_stops);
+        let steps = discover::discover_with_stops(bus, pc, key, |at| self.extra_stops.contains(&at));
         if steps.is_empty() {
             return None;
         }
@@ -1333,13 +1406,16 @@ impl Jit {
 
     /// Form the region plan whose entry is `(pc, key)`, respecting loop/extra stops.
     fn build_region_plan<B: Bus>(&self, bus: &mut B, pc: u32, key: Key) -> Option<Region> {
-        if self.loop_stops && !self.proven_idle_stops.is_empty() {
-            let mut stops = self.extra_stops.clone();
+        let mut stops = self.extra_stops.clone();
+        if self.loop_stops {
             stops.extend(self.proven_idle_stops.iter().copied());
-            Region::form_with_stops(bus, pc, key, &stops)
-        } else {
-            Region::form_with_stops(bus, pc, key, &self.extra_stops)
         }
+        let mut region =
+            Region::form_with_stops(bus, pc, key, &stops, &|at| *at != (pc, key) && self.regions.contains_key(at))?;
+        if self.extra_stops.contains(&pc) {
+            region.leave_at_entry();
+        }
+        Some(region)
     }
 
     /// Form the region whose entry is `(pc, key)`. `None` when it cannot be formed or compiled.
@@ -1407,6 +1483,7 @@ impl Jit {
             for pc in codegen::loop_heads(&steps) {
                 if !self.suppressed_stops.contains(&pc) {
                     set_stop(&mut self.base_stops, pc);
+                    note_head(&mut self.heads, pc);
                     self.stop_at(pc);
                 }
             }
@@ -1569,9 +1646,10 @@ impl Jit {
 
     /// Drop the jump to `func` at `pc`, whose entry goes.
     fn disarm(&mut self, pc: u32, func: usize) {
-        let jump = &mut self.jumps[runtime::jump_slot(pc)];
-        if jump.func == func {
-            *jump = runtime::NO_JUMP;
+        for at in [runtime::jump_slot(pc), runtime::jump_slot_2(pc)] {
+            if self.jumps[at].func == func {
+                self.jumps[at] = runtime::NO_JUMP;
+            }
         }
     }
 
@@ -1779,12 +1857,24 @@ fn direct_slot(pc: u32, key: Key) -> usize {
 
 /// Byte offset of `pc` in the stop bitmap.
 fn stop_byte(pc: u32) -> usize {
-    let bit = (pc >> 1) as usize & (runtime::STOP_BITS - 1);
-    bit >> 3
+    stop_bit(pc) >> 3
 }
 
 /// Mark `pc` in the loop-stop bitmap (see [`runtime::BlockCtx::stops`]).
 fn set_stop(stops: &mut [u8], pc: u32) {
-    let bit = (pc >> 1) as usize & (runtime::STOP_BITS - 1);
+    let bit = stop_bit(pc);
     stops[bit >> 3] |= 1 << (bit & 7);
+}
+
+/// The stop bit of `pc`.
+fn stop_bit(pc: u32) -> usize {
+    (pc >> 1) as usize & (runtime::STOP_BITS - 1)
+}
+
+/// Note that the loop head `pc` needs its stop bit.
+fn note_head(heads: &mut Map<usize, Vec<u32>>, pc: u32) {
+    let heads = heads.entry(stop_bit(pc)).or_default();
+    if !heads.contains(&pc) {
+        heads.push(pc);
+    }
 }

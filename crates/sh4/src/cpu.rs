@@ -677,7 +677,7 @@ impl Cpu {
         if pc & 1 != 0 {
             return Err(Exception::ReadAddressError(pc));
         }
-        Ok(bus.read16(pc & 0x1FFF_FFFF))
+        Ok(bus.fetch(pc & 0x1FFF_FFFF))
     }
 
     // ---------------- execution ----------------

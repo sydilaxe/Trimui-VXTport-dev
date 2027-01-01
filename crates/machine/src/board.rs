@@ -13,6 +13,8 @@
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
+use sh4_jit::guest_ram::GuestRam;
+
 use crate::Model;
 use crate::dmac::DmaJob;
 use crate::dsp::{Dsp, MAX_BATCH};
@@ -24,7 +26,7 @@ use crate::uart16550::{self, Uart16550};
 use crate::panel::Panel;
 use crate::pccard::{PcCard, Space};
 use crate::sh7750::{AddrBuildHasher, Sh7750};
-use crate::video::{Video, WINDOW_LEN};
+use crate::video::{VRAM_LEN, Video, WINDOW_LEN};
 
 /// Area 5: the PC card slot (PCMCIA interface; PTEA selects the space).
 const AREA5: core::ops::Range<u32> = 0x1400_0000..0x1800_0000;
@@ -230,12 +232,10 @@ pub struct Board {
     /// NOR flash (area 0).
     pub flash: Flash,
     /// SDRAM (area 3).
-    #[serde(with = "serde_bytes")]
-    pub sdram: Vec<u8>,
+    pub sdram: GuestRam,
     /// Second RAM bank at area 2, `0x0800_0000..0x0C00_0000` (V-Synth XT only; empty on the
     /// V-Synth, where area 2 stays unmodelled I/O).
-    #[serde(with = "serde_bytes")]
-    pub xt_ram: Vec<u8>,
+    pub xt_ram: GuestRam,
     /// On-chip peripherals.
     pub soc: Sh7750,
     /// Backing store for devices that are not modelled yet (register file semantics). Written in
@@ -336,8 +336,8 @@ impl Board {
         Self {
             model,
             flash: Flash::new(flash),
-            sdram: vec![0; SDRAM_SIZE],
-            xt_ram: if model == Model::VSynthXt { vec![0; XT_RAM_SIZE] } else { Vec::new() },
+            sdram: GuestRam::new(SDRAM_SIZE),
+            xt_ram: if model == Model::VSynthXt { GuestRam::new(XT_RAM_SIZE) } else { GuestRam::new(0) },
             soc: Sh7750::new(),
             unmodelled: HashMap::default(),
             io_log: BTreeMap::new(),
@@ -405,17 +405,19 @@ impl Board {
         }
     }
 
-    #[inline(never)]
+    #[inline]
     fn code_page_written(&mut self, phys: u32) {
         let page = phys >> 12;
-        if let Some(word) = self.code_pages.get_mut((page >> 6) as usize) {
-            let bit = 1u64 << (page & 63);
-            if *word & bit != 0 {
-                *word &= !bit;
-                self.dirty_code.push(page << 12);
-                self.code_gen = self.code_gen.wrapping_add(1);
-            }
+        if self.code_pages.get((page >> 6) as usize).is_some_and(|word| word >> (page & 63) & 1 != 0) {
+            self.code_page_dirty(page);
         }
+    }
+
+    #[cold]
+    fn code_page_dirty(&mut self, page: u32) {
+        self.code_pages[(page >> 6) as usize] &= !(1u64 << (page & 63));
+        self.dirty_code.push(page << 12);
+        self.code_gen = self.code_gen.wrapping_add(1);
     }
 
     /// Raise the IRL sources whose schedule falls in `(prev, now]`, in CPU cycles. A single
@@ -1046,6 +1048,12 @@ impl Board {
         self.model == Model::VSynthXt && (VIDEO_BASE..VIDEO_BASE + WINDOW_LEN as u32).contains(&addr)
     }
 
+    /// The offset in the display's memory of `len` bytes at a physical address, if it has all of them.
+    pub(crate) fn picture_index(&self, addr: u32, len: usize) -> Option<usize> {
+        let i = addr.checked_sub(VIDEO_BASE)? as usize;
+        (self.is_video(addr) && i + len <= VRAM_LEN).then_some(i)
+    }
+
     /// Whether `phys` is plain memory for the JIT: RAM in either bank, or flash for reads.
     #[inline]
     fn plain_memory(&self, phys: u32, write: bool) -> bool {
@@ -1119,7 +1127,7 @@ impl Board {
 
     /// Borrow a contiguous slice of `len` bytes from physical RAM starting at `addr`, or `None`
     /// if the range does not lie entirely inside one RAM bank.
-    #[inline]
+    #[inline(always)]
     #[must_use]
     pub fn ram_slice(&self, addr: u32, len: usize) -> Option<&[u8]> {
         if let Some(i) = Self::sdram_index(addr) {
@@ -1129,7 +1137,74 @@ impl Board {
         self.xt_ram.get(i..i.checked_add(len)?)
     }
 
+    /// [`Board::put`] for a few bytes, of a number known when this is compiled.
     #[inline]
+    pub(crate) fn put_few<const N: usize>(&mut self, addr: u32, bytes: &[u8; N]) {
+        let to = if let Some(i) = Self::sdram_index(addr) {
+            self.sdram.get_mut(i..i + N)
+        } else if let Some(i) = self.xt_ram_index(addr) {
+            self.xt_ram.get_mut(i..i + N)
+        } else {
+            None
+        };
+        let Some(to) = to.and_then(<[u8]>::first_chunk_mut) else { return };
+        *to = *bytes;
+        self.ram_written(addr);
+        let last = addr + N as u32 - 1;
+        if last >> 12 != addr >> 12 {
+            self.ram_written(last);
+        }
+    }
+
+    /// Copy `bytes` to RAM at physical address `addr`, as the CPU's stores would. Nothing happens if they do not
+    /// all fit in one bank.
+    pub(crate) fn put(&mut self, addr: u32, bytes: &[u8]) {
+        if let Some(to) = self.ram_slice_mut(addr, bytes.len()) {
+            to.copy_from_slice(bytes);
+            self.ram_range_written(addr, bytes.len());
+        }
+    }
+
+    /// [`Board::put`] for floats, each with its lowest byte first.
+    #[inline]
+    pub(crate) fn put_floats(&mut self, addr: u32, floats: &[f32]) {
+        if let Some(to) = self.ram_slice_mut(addr, 4 * floats.len()) {
+            for (to, f) in to.as_chunks_mut::<4>().0.iter_mut().zip(floats) {
+                *to = f.to_le_bytes();
+            }
+            self.ram_range_written(addr, 4 * floats.len());
+        }
+    }
+
+    /// RAM to write into; [`Board::ram_range_written`] has to be told.
+    #[inline]
+    fn ram_slice_mut(&mut self, addr: u32, len: usize) -> Option<&mut [u8]> {
+        if let Some(i) = Self::sdram_index(addr) {
+            return self.sdram.get_mut(i..i.checked_add(len)?);
+        }
+        let i = self.xt_ram_index(addr)?;
+        self.xt_ram.get_mut(i..i.checked_add(len)?)
+    }
+
+    #[inline]
+    fn ram_range_written(&mut self, addr: u32, len: usize) {
+        if len > 0 {
+            for page in addr >> 12..=(addr + len as u32 - 1) >> 12 {
+                self.ram_written(page << 12);
+            }
+        }
+    }
+
+    /// The RAM banks with their physical addresses, for threads that map them too. `None` if they cannot.
+    pub(crate) fn ram_sources(&self) -> Option<Vec<(u32, sh4_jit::guest_ram::RamSource)>> {
+        let mut out = vec![(SDRAM_BASE, self.sdram.source()?)];
+        if !self.xt_ram.is_empty() {
+            out.push((XT_RAM_BASE, self.xt_ram.source()?));
+        }
+        Some(out)
+    }
+
+    #[inline(always)]
     fn sdram_index(addr: u32) -> Option<usize> {
         addr.checked_sub(SDRAM_BASE).map(|o| o as usize).filter(|&o| o < SDRAM_SIZE)
     }
@@ -1427,6 +1502,13 @@ impl sh4::Bus for Board {
             return ram_read(&self.xt_ram, i, 2) as u16;
         }
         self.read(addr, 2) as u16
+    }
+    #[inline]
+    fn ram16(&self, phys: u32) -> Option<u16> {
+        if let Some(i) = Self::sdram_index(phys) {
+            return Some(ram_read(&self.sdram, i, 2) as u16);
+        }
+        self.xt_ram_index(phys).map(|i| ram_read(&self.xt_ram, i, 2) as u16)
     }
     #[inline]
     fn read32(&mut self, addr: u32) -> u32 {

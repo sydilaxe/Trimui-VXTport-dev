@@ -61,7 +61,7 @@ use sh4::decode::{Op, decode, n};
 
 use super::HandCode;
 use super::emit::{
-    ALL_GR, Alu, CTX_CHAINS, CTX_CYCLE_LIMIT, CTX_IRQ, CTX_JUMPS, CTX_LAST_PC, CTX_LINK_HITS, CTX_LINKS, CTX_STOPS,
+    ALL_GR, Alu, CTX_CHAINS, CTX_CYCLE_LIMIT, CTX_IRQ, CTX_JUMPS, CTX_LAST_PC, CTX_LINK_HITS, CTX_LINKS, CTX_SEARCHES, CTX_STOPS,
     Cond, Emit, HOIST_SLOTS, HostEmitter, Label, Range, Saves, Spot, V, V64,
 };
 use super::lower::{self, Target, hand_plan};
@@ -74,7 +74,7 @@ use crate::footprint::{Footprint, inline_op, of_inline};
 use crate::inline::{AddrForm, AddrTrack, Mode, Plan, ValidatedBase, access_form, branch_target, scan_base_uses};
 use crate::regcache::Reg;
 use crate::region::{Region, Unit};
-use crate::runtime::{Link, STOP_BITS, jump_slot};
+use crate::runtime::{Link, STOP_BITS, jump_slot, jump_slot_2};
 use crate::{DIRECT_SLOTS, Key};
 
 /// Alignment of a fragment in the arena.
@@ -1120,76 +1120,21 @@ impl Gen<'_> {
     /// Count a chain taken when profiling. Uses `S(0)`.
     fn count_chain(&mut self) {
         if self.counters != 0 {
-            self.e.load_ctx64(V::S(0), CTX_CHAINS);
-            self.e.add64(V::S(0), V64::S(0), 1);
-            self.e.store_ctx64(CTX_CHAINS, V::S(0));
+            count_chain(&mut self.e);
         }
     }
 
-    /// The shared search for the block at the CPU's PC under `key`, all the state stored: the stop test
-    /// of the PC, the slot `((pc >> 1) ^ (pc >> 13) ^ key) & (DIRECT_SLOTS - 1)`, its chain-attempt counter
-    /// when `hot` is set (reaching `hot` leaves), then the link must be the block at the PC under `key`,
-    /// linked, with `cycles + margin < cycle_limit`: jump to it. Anything else leaves the run.
+    /// Go to the search for the block at the CPU's PC under `key` (see [`search`]), with all the state
+    /// stored. All fragments share one, in the stubs: the search is long, and code that runs seldom goes
+    /// through it, where the processor's cache would hold a copy for each fragment. Only code that counts
+    /// has its own.
     fn search(&mut self, key: Key) {
-        let k = u32::from(key.bits());
-        let no_chain = self.e.label();
-        let e = &mut self.e;
-        // The stop bit.
-        e.load_cpu(V::S(0), PC);
-        e.alu(Alu::Shr, V::S(0), V::S(0), V::Imm(1));
-        e.alu(Alu::And, V::S(0), V::S(0), V::Imm(STOP_BITS as u32 - 1));
-        e.alu(Alu::Shr, V::S(2), V::S(0), V::Imm(3));
-        e.load_ctx64(V::S(1), CTX_STOPS);
-        e.add_index64(V::S(1), V64::S(1), V::S(2), 0);
-        e.load_mem(1, V::S(2), V::S(1), 0);
-        e.alu(Alu::And, V::S(1), V::S(0), V::Imm(7));
-        e.alu(Alu::Shr, V::S(2), V::S(2), V::S(1));
-        e.alu(Alu::And, V::S(2), V::S(2), V::Imm(1));
-        e.branch(Cond::Ne, V::S(2), V::Imm(0), no_chain);
-        // The link's address goes to S(1).
-        e.load_cpu(V::S(0), PC);
-        e.alu(Alu::Shr, V::S(1), V::S(0), V::Imm(1));
-        e.alu(Alu::Shr, V::S(2), V::S(0), V::Imm(13));
-        e.alu(Alu::Xor, V::S(1), V::S(1), V::S(2));
-        e.alu(Alu::Xor, V::S(1), V::S(1), V::Imm(k));
-        e.alu(Alu::And, V::S(1), V::S(1), V::Imm(DIRECT_SLOTS as u32 - 1));
-        self.cycles_fit(self.margin, no_chain);
-        let e = &mut self.e;
-        e.mov(V::S(3), V::S(1));
-        e.load_ctx64(V::S(2), CTX_LINKS);
-        e.add_index64(V::S(1), V64::S(2), V::S(1), 4);
-        e.load_cpu(V::S(0), PC);
-        e.load_mem(4, V::S(2), V::S(1), offset_of!(Link, pc) as i32);
-        e.branch(Cond::Ne, V::S(2), V::S(0), no_chain);
-        // The key is in bits 0..8 of `key_steps`, its first byte.
-        e.branch_word(1, V::S(1), offset_of!(Link, key_steps) as i32, k, false, no_chain);
-        if let Some(hot) = self.hot {
-            self.e.load_ctx64(V::S(2), CTX_LINK_HITS);
-            self.e.mov(V::S(0), V::S(3));
-            self.e.add_index64(V::S(2), V64::S(2), V::S(0), 3);
-            self.count_attempt(hot, no_chain);
+        if self.counters != 0 {
+            return search(&mut self.e, key, self.hot, self.margin, true);
         }
-        self.count_chain();
-        self.e.load_mem(8, V::S(0), V::S(1), offset_of!(Link, func) as i32);
-        self.e.branch64(Cond::Eq, V64::S(0), V64::Imm(0), no_chain);
+        self.e.load_ctx64(V::S(0), CTX_SEARCHES);
+        self.e.load_mem(8, V::S(0), V::S(0), 8 * i32::from(key.bits()));
         self.e.jump_to(V::S(0));
-        self.e.bind(no_chain);
-        self.e.leave();
-    }
-
-    /// Add one to the chain-attempt counter at the address in `S(2)`, and jump to `no_chain` when it
-    /// reaches `hot`. Uses `S(0)` and `S(2)`.
-    fn count_attempt(&mut self, hot: u64, no_chain: Label) {
-        let e = &mut self.e;
-        e.load_mem(8, V::S(0), V::S(2), 0);
-        e.add64(V::S(0), V64::S(0), 1);
-        e.store_mem64(V::S(2), 0, V::S(0));
-        if let Ok(h) = u32::try_from(hot) {
-            e.branch64(Cond::Eq, V64::S(0), V64::Imm(h), no_chain);
-        } else {
-            e.mov64(V::S(2), hot);
-            e.branch64(Cond::Eq, V64::S(0), V64::S(2), no_chain);
-        }
     }
 
     /// `LDC Rm,SR` as the last, non-delayed step of a unit in privileged mode (see
@@ -1218,6 +1163,98 @@ impl Gen<'_> {
         let unmasked = self.exit_to(*st);
         self.e.branch(Cond::Ult, V::S(0), V::S(1), unmasked);
     }
+}
+
+/// The search for the block at the CPU's PC under `key`, all the state stored: the stop test
+/// of the PC, the slot `((pc >> 1) ^ (pc >> 13) ^ key) & (DIRECT_SLOTS - 1)`, its chain-attempt counter
+/// when `hot` is set (reaching `hot` leaves), then the link must be the block at the PC under `key`,
+/// linked, with `cycles + margin < cycle_limit`: jump to it. Anything else leaves the run.
+pub(crate) fn search(e: &mut HostEmitter, key: Key, hot: Option<u64>, margin: u32, counts: bool) {
+    let k = u32::from(key.bits());
+    let no_chain = e.label();
+    // The second slot of the jump table, which needs no further test: most of what is hot and comes here is there.
+    let slow = e.label();
+    const { assert!(jump_slot_2(0x2468_ACE2) == DIRECT_SLOTS + ((0x2468_ACE2 ^ 0x91_A2B3) & (2 * DIRECT_SLOTS - 2)) / 2) };
+    e.load_cpu(V::S(0), PC);
+    e.alu(Alu::Shr, V::S(1), V::S(0), V::Imm(6));
+    e.alu(Alu::Xor, V::S(1), V::S(1), V::S(0));
+    e.alu(Alu::And, V::S(1), V::S(1), V::Imm(2 * DIRECT_SLOTS as u32 - 2));
+    e.alu(Alu::Add, V::S(1), V::S(1), V::Imm(2 * DIRECT_SLOTS as u32));
+    e.load_ctx64(V::S(2), CTX_JUMPS);
+    e.add_index64(V::S(1), V64::S(2), V::S(1), 3);
+    e.load_mem(4, V::S(2), V::S(1), offset_of!(Link, pc) as i32);
+    e.branch(Cond::Ne, V::S(2), V::S(0), slow);
+    e.branch_word(1, V::S(1), offset_of!(Link, key_steps) as i32, k, false, slow);
+    e.branch_limit(Cond::Uge, V64::Cycles, margin, CTX_CYCLE_LIMIT, no_chain);
+    if counts {
+        count_chain(e);
+    }
+    e.load_mem(8, V::S(0), V::S(1), offset_of!(Link, func) as i32);
+    e.jump_to(V::S(0));
+    e.bind(slow);
+    // The stop bit.
+    e.load_cpu(V::S(0), PC);
+    e.alu(Alu::Shr, V::S(0), V::S(0), V::Imm(1));
+    e.alu(Alu::And, V::S(0), V::S(0), V::Imm(STOP_BITS as u32 - 1));
+    e.alu(Alu::Shr, V::S(2), V::S(0), V::Imm(3));
+    e.load_ctx64(V::S(1), CTX_STOPS);
+    e.add_index64(V::S(1), V64::S(1), V::S(2), 0);
+    e.load_mem(1, V::S(2), V::S(1), 0);
+    e.alu(Alu::And, V::S(1), V::S(0), V::Imm(7));
+    e.alu(Alu::Shr, V::S(2), V::S(2), V::S(1));
+    e.alu(Alu::And, V::S(2), V::S(2), V::Imm(1));
+    e.branch(Cond::Ne, V::S(2), V::Imm(0), no_chain);
+    // The link's address goes to S(1).
+    e.load_cpu(V::S(0), PC);
+    e.alu(Alu::Shr, V::S(1), V::S(0), V::Imm(1));
+    e.alu(Alu::Shr, V::S(2), V::S(0), V::Imm(13));
+    e.alu(Alu::Xor, V::S(1), V::S(1), V::S(2));
+    e.alu(Alu::Xor, V::S(1), V::S(1), V::Imm(k));
+    e.alu(Alu::And, V::S(1), V::S(1), V::Imm(DIRECT_SLOTS as u32 - 1));
+    e.branch_limit(Cond::Uge, V64::Cycles, margin, CTX_CYCLE_LIMIT, no_chain);
+    e.mov(V::S(3), V::S(1));
+    e.load_ctx64(V::S(2), CTX_LINKS);
+    e.add_index64(V::S(1), V64::S(2), V::S(1), 4);
+    e.load_cpu(V::S(0), PC);
+    e.load_mem(4, V::S(2), V::S(1), offset_of!(Link, pc) as i32);
+    e.branch(Cond::Ne, V::S(2), V::S(0), no_chain);
+    // The key is in bits 0..8 of `key_steps`, its first byte.
+    e.branch_word(1, V::S(1), offset_of!(Link, key_steps) as i32, k, false, no_chain);
+    if let Some(hot) = hot {
+        e.load_ctx64(V::S(2), CTX_LINK_HITS);
+        e.mov(V::S(0), V::S(3));
+        e.add_index64(V::S(2), V64::S(2), V::S(0), 3);
+        count_attempt(e, hot, no_chain);
+    }
+    if counts {
+        count_chain(e);
+    }
+    e.load_mem(8, V::S(0), V::S(1), offset_of!(Link, func) as i32);
+    e.branch64(Cond::Eq, V64::S(0), V64::Imm(0), no_chain);
+    e.jump_to(V::S(0));
+    e.bind(no_chain);
+    e.leave();
+}
+
+/// Add one to the chain-attempt counter at the address in `S(2)`, and jump to `no_chain` when it
+/// reaches `hot`. Uses `S(0)` and `S(2)`.
+fn count_attempt(e: &mut HostEmitter, hot: u64, no_chain: Label) {
+    e.load_mem(8, V::S(0), V::S(2), 0);
+    e.add64(V::S(0), V64::S(0), 1);
+    e.store_mem64(V::S(2), 0, V::S(0));
+    if let Ok(h) = u32::try_from(hot) {
+        e.branch64(Cond::Eq, V64::S(0), V64::Imm(h), no_chain);
+    } else {
+        e.mov64(V::S(2), hot);
+        e.branch64(Cond::Eq, V64::S(0), V64::S(2), no_chain);
+    }
+}
+
+/// Count a chain taken. Uses `S(0)`.
+fn count_chain(e: &mut HostEmitter) {
+    e.load_ctx64(V::S(0), CTX_CHAINS);
+    e.add64(V::S(0), V64::S(0), 1);
+    e.store_ctx64(CTX_CHAINS, V::S(0));
 }
 
 /// The FR bank the steps under `key` see.
@@ -1256,7 +1293,9 @@ fn looks(unit: &Unit) -> Vec<Look> {
 /// constant included), or a BT or BF that does not end the unit.
 fn head_reads_last_pc(region: &Region, u: usize) -> bool {
     let unit = &region.units[u];
-    let (Some(&step), Some(&key)) = (unit.steps.first(), unit.keys.first()) else { return true };
+    let (Some(&step), Some(&key)) = (unit.steps.first(), unit.keys.first()) else {
+        return true;
+    };
     let op = decode(step.raw);
     if unit.steps.len() > 1 && matches!(op, Op::Bt | Op::Bf) {
         return false;

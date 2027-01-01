@@ -19,6 +19,10 @@ pub mod snapshot;
 pub mod uart16550;
 pub mod delta;
 pub mod video;
+pub use sh4_jit::cores;
+pub mod esp_thread;
+pub mod native;
+pub mod par_voice;
 pub mod voice_mod;
 #[cfg(test)]
 mod lazy_tests;
@@ -121,6 +125,24 @@ pub struct Machine {
     /// Modulation of the voices from outside. `None` when off (see [`Machine::set_voice_mod`]). Transient.
     #[serde(skip)]
     voice_mod: Option<Box<voice_mod::VoiceMod>>,
+    /// Helper threads for the voices (see [`Machine::set_voice_helpers`]). Transient.
+    #[serde(skip)]
+    par_voices: Option<Box<par_voice::ParVoices>>,
+    /// Parts of the voices' renderer that the host does itself (see [`Machine::set_native_voices`]). Transient.
+    #[serde(skip)]
+    native: Option<native::Known>,
+    /// The last unit was one of those: no idle loop goes on where it ends. Transient.
+    #[serde(skip)]
+    after_native: bool,
+    /// See [`Machine::set_background`]. Transient.
+    #[serde(skip)]
+    background: u64,
+    /// Cycles that the background still has to wait. Transient.
+    #[serde(skip)]
+    owed: u64,
+    /// Inside [`Machine::run_cycles`], the only place where the helpers work. Transient.
+    #[serde(skip)]
+    par_active: bool,
     /// How `run_unit` spent its units (profiling builds only). Transient.
     #[cfg(feature = "profiling")]
     #[serde(skip)]
@@ -213,6 +235,12 @@ impl Machine {
             hd_recorder: None,
             hd_observed_step: u64::MAX,
             voice_mod: None,
+            par_voices: None,
+            native: None,
+            after_native: false,
+            background: 1,
+            owed: 0,
+            par_active: false,
             #[cfg(feature = "profiling")]
             dispatch: DispatchStats::default(),
         }
@@ -249,6 +277,79 @@ impl Machine {
         self.set_hook_stops();
     }
 
+    /// Render the V-Synth XT's voices on `helpers` more threads (see [`par_voice`]), or on none. They work in
+    /// [`Machine::run_cycles`], with the JIT and block timing on, and while no voice modulation is on. Turn it
+    /// on before the machine plays: compiled code without the stop is dropped.
+    ///
+    /// # Errors
+    /// Fails if a thread or its JIT cannot start.
+    pub fn set_voice_helpers(&mut self, helpers: usize) -> Result<(), String> {
+        if helpers != self.par_voices.as_ref().map_or(0, |p| p.helpers()) {
+            self.par_voices = None;
+            if helpers > 0 {
+                self.par_voices = Some(Box::new(par_voice::ParVoices::new(helpers, self.native.is_some())?));
+            }
+            self.set_hook_stops();
+        }
+        Ok(())
+    }
+
+    /// What the voice helpers did, and the time they worked, in nanoseconds of all of them together.
+    #[must_use]
+    pub fn voice_helper_stats(&self) -> Option<(par_voice::Stats, u64)> {
+        self.par_voices.as_ref().map(|p| (p.stats, p.busy_nanos()))
+    }
+
+    /// The CPU is at the first voice's renderer: render the step's voices with the helpers. Returns the steps
+    /// they took, or `None` if the voice is to be rendered as always.
+    fn voice_unit(&mut self) -> Option<u64> {
+        if !self.par_active || self.voice_mod.is_some() || !self.block_timing {
+            return None;
+        }
+        let par = self.par_voices.as_deref_mut()?;
+        let par_voice::Rendered { steps, cycles, last_pc, code } = par.render(&mut self.cpu, &mut self.board)?;
+        for page in code {
+            sh4::Bus::mark_code_page(&mut self.board, page);
+            if let Some(jit) = self.jit.as_deref_mut() {
+                jit.note_code_page(page);
+            }
+        }
+        self.pass(last_pc, steps, cycles);
+        Some(steps)
+    }
+
+    /// Do parts of the V-Synth XT's voices in code of the host's own (see [`native`]). It works in
+    /// [`Machine::run_cycles`], with the JIT and block timing on. The sound is the same, but the emulated CPU gets
+    /// more time. Turn it on before the machine plays: compiled code without the stops is dropped.
+    ///
+    /// # Errors
+    /// Fails if the voice helpers cannot start again.
+    pub fn set_native_voices(&mut self, on: bool) -> Result<(), String> {
+        if on != self.native.is_some() {
+            self.native = on.then(native::Known::default);
+            let helpers = self.par_voices.take().map_or(0, |p| p.helpers());
+            self.set_voice_helpers(helpers)?;
+            self.set_hook_stops();
+        }
+        Ok(())
+    }
+
+    /// Compare the host's part of a voice's renderer that starts at the CPU's PC, if there is one, with the OS's
+    /// own code, which then has run. For tests: the clock stands still.
+    pub fn check_native_voice(&mut self) -> Option<native::Checked> {
+        native::check(&mut self.cpu, &mut self.board)
+    }
+
+    /// The host did some work of the CPU's: `steps` of it in `cycles`.
+    fn pass(&mut self, last_pc: u32, steps: u64, cycles: u64) {
+        self.board.pc = last_pc;
+        self.board.step = self.steps + steps - 1;
+        self.steps += steps;
+        let end = self.cycles + cycles;
+        advance_far(&mut self.board, &mut self.panel_seen, self.cycles, end);
+        self.cycles = end;
+    }
+
     /// The modulation of the voices, if it is on.
     pub fn voice_mod_mut(&mut self) -> Option<&mut voice_mod::VoiceMod> {
         self.voice_mod.as_deref_mut()
@@ -270,6 +371,11 @@ impl Machine {
         }
         if self.voice_mod.is_some() {
             stops.extend_from_slice(&voice_mod::pc::ALL);
+        } else if self.par_voices.is_some() {
+            stops.push(voice_mod::pc::VOICE);
+        }
+        if self.native.is_some() {
+            stops.extend_from_slice(&native::PCS);
         }
         if let Some(jit) = self.jit.as_mut() {
             jit.set_extra_stops(&stops);
@@ -419,6 +525,25 @@ impl Machine {
         let bytes = bincode::serde::encode_to_vec(self, bincode::config::standard()).map_err(|e| e.to_string())?;
         let (mut m, _): (Machine, usize) =
             bincode::serde::decode_from_slice(&bytes, bincode::config::standard()).map_err(|e| e.to_string())?;
+        drop(bytes);
+        self.finish_fork(&mut m)?;
+        Ok(m)
+    }
+
+    /// [`fork`](Self::fork) for a computer with little memory: the encoded state in between is
+    /// compressed, which takes longer.
+    ///
+    /// # Errors
+    /// As [`fork`](Self::fork).
+    pub fn fork_compact(&self) -> Result<Machine, String> {
+        let mut m = snapshot::load_from(self.snapshot_bytes().map_err(|e| e.to_string())?.as_slice())
+            .map_err(|e| e.to_string())?;
+        self.finish_fork(&mut m)?;
+        Ok(m)
+    }
+
+    /// The parts of [`fork`](Self::fork) that the encoded state does not hold.
+    fn finish_fork(&self, m: &mut Machine) -> Result<(), String> {
         m.stop_at = self.stop_at;
         m.set_block_timing(self.block_timing);
         m.idle_skip = self.idle_skip;
@@ -442,7 +567,7 @@ impl Machine {
             m.settle_voice_mod();
             m.voice_mod = Some(Box::default());
         }
-        Ok(m)
+        Ok(())
     }
 
     /// Write a compressed snapshot to `path`.
@@ -686,9 +811,15 @@ impl Machine {
         {
             jit.set_hw_dn_scoped(true);
         }
+        self.par_active = self.jit.is_some();
         while self.cycles < target {
-            self.unit(u64::MAX);
+            if self.background > 1 {
+                self.slowed_unit(target);
+            } else {
+                self.unit(u64::MAX);
+            }
         }
+        self.par_active = false;
         if dn_guard.is_active()
             && let Some(jit) = self.jit.as_deref_mut()
         {
@@ -696,6 +827,43 @@ impl Machine {
         }
         drop(dn_guard);
         self.leave();
+    }
+
+    /// Make everything that runs with no interrupt masked take `times` as long in [`Machine::run_cycles`], 1 for its
+    /// own time. That is the OS's tasks, such as the one that draws the screen; the sound is made in the audio
+    /// interrupt. A redraw is a burst that a slow host cannot run at the CPU's own speed and make the sound as
+    /// well. Slowed, it is spread over more sound, and the host is never far behind.
+    pub fn set_background(&mut self, times: u32) {
+        self.background = u64::from(times.max(1));
+        if times <= 1 {
+            self.owed = 0;
+        }
+    }
+
+    /// One unit of [`Machine::run_cycles`] while the background is slowed.
+    fn slowed_unit(&mut self, target: u64) {
+        /// Few enough that a unit is all in an interrupt or all outside, nearly.
+        const STEPS: u64 = 4096;
+        let background = self.cpu.sr & (sh4::cpu::sr::BL | sh4::cpu::sr::IMASK) == 0;
+        // The wait, from event to event: an interrupt ends it, and the rest comes after that.
+        while background && self.owed > 0 && !takes_interrupt(&self.cpu, &mut self.board) {
+            if self.cycles >= target {
+                return;
+            }
+            let now = self.cycles;
+            let until = event_cap_cached(&mut self.board, self.panel_seen, target, now).clamp(now + 1, now + self.owed);
+            self.advance_devices(now, until);
+            self.owed -= until - now;
+            self.cycles = until;
+        }
+        let (from, skipped) = (self.cycles, self.skipped_cycles);
+        self.unit(STEPS);
+        if self.skipped_cycles != skipped {
+            // Nothing to do, so nothing to slow.
+            self.owed = 0;
+        } else if background {
+            self.owed += (self.cycles - from) * (self.background - 1);
+        }
     }
 
     /// Advance every time-based device from cycle `prev` to `now` (see [`advance_devices`]).
@@ -724,7 +892,7 @@ impl Machine {
         if self.steps >= self.step_limit {
             return;
         }
-        if self.try_cached(head) != CacheTry::Miss {
+        if self.try_cached(head) != CacheTry::Miss || self.try_replay(head) {
             return;
         }
         let start = self.cpu.clone();
@@ -831,6 +999,23 @@ impl Machine {
         }
         self.idle.keep(proof);
         if skipped { CacheTry::Skipped } else { CacheTry::MatchedNoSkip }
+    }
+
+    /// [`Machine::observe_and_skip`] without executing the iteration, when a cached proof holds again after a
+    /// replay (see [`idle::CachedProof`]). Returns whether it did, also when no whole iteration fits before the next
+    /// event.
+    fn try_replay(&mut self, head: u32) -> bool {
+        if self.interrupt_would_be_taken() {
+            return false;
+        }
+        let Some(proof) = self.idle.take_replayed(&self.cpu, &self.board) else {
+            return false;
+        };
+        self.skip_proven(&proof.pcs, &proof.ends, &proof.fp, (proof.n, proof.len, proof.instructions));
+        self.idle.accepted_at(head);
+        self.idle.stats.replayed += 1;
+        self.idle.keep(proof);
+        true
     }
 
     /// Whether the CPU would accept an interrupt before its next instruction: unmasked by BL and
@@ -1036,6 +1221,27 @@ impl Machine {
             self.step_inner();
             return self.steps - before;
         }
+        if self.cpu.pc == voice_mod::pc::VOICE
+            && let Some(steps) = self.voice_unit()
+        {
+            return steps;
+        }
+        if self.par_active
+            && self.block_timing
+            && let Some(native) = self.native.as_mut()
+            && !takes_interrupt(&self.cpu, &mut self.board)
+        {
+            let at = self.cpu.pc;
+            if self.board.code_pages_dirty() {
+                // The pages stay marked, for the JIT.
+                native.forget();
+            }
+            if let Some(took) = native.run(&mut self.cpu, &mut self.board) {
+                self.pass(at, took, took);
+                self.after_native = true;
+                return took;
+            }
+        }
         let mut max_steps = max_steps;
         if self.hot.is_some() {
             // Units end on sample points, so the sampler sees the PC at every multiple.
@@ -1050,12 +1256,14 @@ impl Machine {
             // No block is longer, and a run with no more steps than that ends after one.
             let unit = if self.idle_search.active() { sh4_jit::MAX_BLOCK_STEPS as u64 } else { IDLE_UNIT };
             max_steps = max_steps.min(unit);
-            if let Some(steps) = self.try_idle_unit() {
+            if !std::mem::take(&mut self.after_native)
+                && let Some(steps) = self.try_idle_unit()
+            {
                 return steps;
             }
         }
         let next = {
-            let Self { cpu, board, jit, panel_seen, cycles, stop_at, .. } = self;
+            let Self { cpu, board, jit, panel_seen, cycles, stop_at, par_voices, native, .. } = self;
             let Some(jit) = jit.as_deref_mut() else {
                 return 0;
             };
@@ -1063,6 +1271,12 @@ impl Machine {
             let dirty = board.take_dirty_code_pages();
             if !dirty.is_empty() {
                 jit.invalidate_pages(&dirty);
+                if let Some(native) = native {
+                    native.forget();
+                }
+                if let Some(par) = par_voices.as_deref_mut() {
+                    par.code_changed(&dirty);
+                }
             }
             if board.take_flash_written() {
                 jit.invalidate_all();
@@ -1109,8 +1323,10 @@ impl Machine {
     /// block timing the end may lie past `cap`: the events in between (DSP frames included) are
     /// handled by that final device advance, late by at most one unit.
     fn exec_block(&mut self, id: BlockId, cap: u64, max_steps: u64) -> u64 {
-        let Self { cpu, board, jit, panel_seen, cycles, steps, stop_at, block_timing, .. } = self;
+        let Self { cpu, board, jit, panel_seen, cycles, steps, stop_at, block_timing, native, par_active, .. } = self;
         let jit = jit.as_deref_mut().expect("jit checked by run_unit");
+        // As in `unit`.
+        let native = native.as_mut().filter(|_| *par_active && *block_timing);
         let start_cycles = *cycles;
         let start = Start { cycles: start_cycles, steps: *steps };
         let chain = Chain {
@@ -1119,7 +1335,7 @@ impl Machine {
         };
         let outcome = {
             let mut host =
-                Host { board: &mut *board, panel_seen: &mut *panel_seen, stop_at: *stop_at, resumes: *block_timing };
+                Host { board: &mut *board, panel_seen: &mut *panel_seen, stop_at: *stop_at, resumes: *block_timing, native };
             jit.run(id, cpu, &mut host, start, chain)
         };
         // The interpreter leaves the board at the PC and step of the last step it ran.
@@ -1159,6 +1375,15 @@ fn advance_devices(board: &mut Board, panel_seen: &mut usize, prev: u64, now: u6
         return;
     }
     advance_slow(board, panel_seen, prev, now);
+}
+
+/// [`advance_devices`] from event to event, for a time in which several may fall.
+fn advance_far(board: &mut Board, panel_seen: &mut usize, mut from: u64, to: u64) {
+    while from < to {
+        let cap = event_cap_cached(board, *panel_seen, u64::MAX, from).clamp(from + 1, to);
+        advance_devices(board, panel_seen, from, cap);
+        from = cap;
+    }
 }
 
 /// Record that the devices lag up to `now`; the advance `prev..now` holds no event.
@@ -1364,6 +1589,15 @@ fn touch_cap(board: &Board, now: u64) -> u64 {
     u64::MAX
 }
 
+/// Whether the CPU takes an interrupt before its next instruction. One of the host's own routines ([`native`]) must
+/// not start then: some go on at their own start, and a whole screen copied in that way held the audio
+/// interrupt up until the effects chip had run out of input.
+#[inline]
+fn takes_interrupt(cpu: &Cpu, board: &mut Board) -> bool {
+    cpu.sr & sh4::cpu::sr::BL == 0
+        && board.pending_interrupt().is_some_and(|(level, _)| u32::from(level) > (cpu.sr & sh4::cpu::sr::IMASK) >> 4)
+}
+
 /// The block to run at `now` and the next event cycle `cap` (`u64::MAX` for none), if the JIT can
 /// run one exactly (see [`Machine::run_unit`]).
 #[allow(clippy::too_many_arguments, reason = "the machine state the decision reads, passed split for borrowing")]
@@ -1379,10 +1613,7 @@ fn next_block(
     if cpu.is_sleeping() {
         return Err(Fallback::Sleep);
     }
-    if cpu.sr & sh4::cpu::sr::BL == 0
-        && let Some((level, _)) = board.pending_interrupt()
-        && u32::from(level) > (cpu.sr & sh4::cpu::sr::IMASK) >> 4
-    {
+    if takes_interrupt(cpu, board) {
         return Err(Fallback::Irq);
     }
     let id = jit.lookup(board, cpu.pc, Key::of_cpu(cpu)).ok_or(Fallback::NoBlock)?;
@@ -1414,6 +1645,8 @@ struct Host<'a> {
     stop_at: u64,
     /// Runs go on after device accesses and events (block timing).
     resumes: bool,
+    /// The host's own routines, while they may run.
+    native: Option<&'a mut native::Known>,
 }
 
 impl JitHost for Host<'_> {
@@ -1442,8 +1675,65 @@ impl JitHost for Host<'_> {
         let limit = event_cap_cached(self.board, *self.panel_seen, self.stop_at, now);
         (now < limit).then_some(Resume { limit, irq })
     }
+    fn take_over(&mut self, cpu: &mut Cpu) -> Option<u64> {
+        let native = self.native.as_mut()?;
+        if takes_interrupt(cpu, self.board) {
+            return None;
+        }
+        native.run(cpu, self.board)
+    }
+    fn advance_far(&mut self, from: u64, to: u64) {
+        advance_far(self.board, self.panel_seen, from, to);
+    }
     fn event_state(&self) -> Option<u64> {
         self.resumes.then_some(self.board.lazy.epoch)
+    }
+}
+
+#[cfg(test)]
+mod interrupt_tests {
+    use super::*;
+
+    #[test]
+    fn an_interrupt_is_taken_above_the_mask_and_not_while_blocked() {
+        let mut m = Machine::new(vec![0; 0x20000], Model::VSynthXt, None);
+        m.cpu.sr &= !(sh4::cpu::sr::BL | sh4::cpu::sr::IMASK);
+        assert!(!takes_interrupt(&m.cpu, &mut m.board), "none is pending");
+        m.board.irl_sources.clear();
+        m.board.irl_sources.push(board::IrlSource::new(13, 1000));
+        m.board.devices_changed();
+        for s in &mut m.board.irl_sources {
+            s.pending = true;
+        }
+        m.board.devices_changed();
+        assert!(takes_interrupt(&m.cpu, &mut m.board));
+        m.cpu.sr |= 13 << 4;
+        assert!(!takes_interrupt(&m.cpu, &mut m.board), "masked");
+        m.cpu.sr = m.cpu.sr & !sh4::cpu::sr::IMASK | sh4::cpu::sr::BL;
+        assert!(!takes_interrupt(&m.cpu, &mut m.board), "blocked");
+    }
+
+    /// A counting loop, with the interrupt mask at `mask`, for a million cycles: the steps it made.
+    fn steps(mask: u32, background: u32) -> u64 {
+        const HEAD: u32 = 0x0C00_1000;
+        let mut m = Machine::new(vec![0; 0x20000], Model::VSynthXt, None);
+        // head: add #1,r4; bra head; nop
+        for (i, op) in [0x7401u16, 0xAFFD, 0x0009].into_iter().enumerate() {
+            sh4::Bus::write16(&mut m.board, HEAD + 2 * i as u32, op);
+        }
+        m.cpu.pc = HEAD;
+        m.cpu.sr = m.cpu.sr & !(sh4::cpu::sr::BL | sh4::cpu::sr::IMASK) | mask << 4;
+        m.set_background(background);
+        m.run_cycles(1_000_000);
+        assert!((1_000_000..1_010_000).contains(&m.cycles), "the clock goes on as ever: {}", m.cycles);
+        m.steps
+    }
+
+    #[test]
+    fn a_slowed_background_leaves_interrupts_their_speed() {
+        let (all, quarter) = (steps(0, 1), steps(0, 4));
+        assert!((all * 24 / 100..all * 27 / 100).contains(&quarter), "{quarter} of {all}");
+        assert_eq!(steps(15, 4), steps(15, 1), "masked, as in the audio interrupt");
     }
 }
 
